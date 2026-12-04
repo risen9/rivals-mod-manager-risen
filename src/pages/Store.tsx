@@ -140,7 +140,7 @@ export function StorePage({ settings, library }: { settings?: Settings; library?
       </div>
       {showFilters && (
         <div className="mx-6 mb-3 grid grid-cols-[repeat(auto-fill,minmax(190px,1fr))] gap-3 rounded-lg border border-line bg-panel p-3 text-sm">
-          <FilterField label="Date">
+          <FilterField label="Date" wide>
             <div className="flex gap-1">
               <select className={sel} value={filters.dateField} onChange={(e) => setF({ dateField: e.target.value as Filters["dateField"] })}>
                 <option value="updated">Updated</option>
@@ -295,9 +295,9 @@ export function StorePage({ settings, library }: { settings?: Settings; library?
 
 const sel = "w-full rounded-md border border-line bg-panel-2 px-2 py-1.5 text-sm outline-none focus:border-accent";
 
-function FilterField({ label, children }: { label: string; children: React.ReactNode }) {
+function FilterField({ label, children, wide }: { label: string; children: React.ReactNode; wide?: boolean }) {
   return (
-    <div>
+    <div className={wide ? "col-span-2" : undefined}>
       <div className="mb-1 text-xs text-muted">{label}</div>
       {children}
     </div>
