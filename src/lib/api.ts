@@ -111,6 +111,8 @@ export interface DownloadEvent {
   modId: number;
   fileId: number;
   name: string;
+  /** The file (component or variant) being downloaded; empty for local installs. */
+  fileName?: string;
   thumbnailUrl?: string | null;
   /** "browser" is client-only: a free Nexus download waiting for the user's click on the site. */
   status: "browser" | "queued" | "downloading" | "extracting" | "choose" | "installed" | "error";

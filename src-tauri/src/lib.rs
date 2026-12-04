@@ -283,6 +283,8 @@ struct DownloadEvent {
     mod_id: i64,
     file_id: i64,
     name: String,
+    /// The mod file being downloaded (a component or variant of the mod).
+    file_name: String,
     thumbnail_url: Option<String>,
     /// queued | downloading | extracting | choose | installed | error
     status: String,
@@ -301,6 +303,7 @@ impl DownloadEvent {
             mod_id,
             file_id,
             name,
+            file_name: String::new(),
             thumbnail_url: thumb,
             status: "queued".into(),
             received: 0,
@@ -334,6 +337,7 @@ async fn install_from_nexus(app: AppHandle, link: NxmLink) -> CmdResult<()> {
             ev.name = meta.name.clone();
         }
         ev.thumbnail_url = meta.thumbnail_url.clone();
+        ev.file_name = meta.file_name.clone();
         app.emit("download", &ev).ok();
         let url = nexus::download_url(&key, link.mod_id, link.file_id, link.key.as_deref(), link.expires).await?;
         let install_meta = InstallMeta {
@@ -358,6 +362,7 @@ async fn install_from_nexus(app: AppHandle, link: NxmLink) -> CmdResult<()> {
 #[tauri::command]
 async fn install_from_gamebanana(app: AppHandle, mod_id: i64, file_id: i64, meta: InstallMeta) -> CmdResult<()> {
     let mut ev = DownloadEvent::new("gamebanana", mod_id, file_id, meta.name.clone(), meta.thumbnail_url.clone());
+    ev.file_name = meta.source.as_ref().map(|s| s.file_name.clone()).unwrap_or_default();
     app.emit("download", &ev).ok();
     let mut meta = meta;
     let file_name = meta.source.as_ref().map(|s| s.file_name.clone()).unwrap_or_default();

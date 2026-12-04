@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { AlertTriangle, ArrowUpCircle, Copy, Download, ExternalLink, FileUp, FolderOpen, Library as LibraryIcon, Link2, MoreVertical, Pencil, Plus, PowerOff, RefreshCw, Share2, Trash2 } from "lucide-react";
+import { AlertTriangle, ArrowUpCircle, ChevronRight, Copy, Download, ExternalLink, FileUp, FolderOpen, Library as LibraryIcon, Link2, MoreVertical, Pencil, Plus, PowerOff, RefreshCw, Share2, Trash2 } from "lucide-react";
 import clsx from "clsx";
 import type React from "react";
 import { useMemo, useState } from "react";
@@ -20,6 +20,12 @@ interface Update {
 }
 
 type View = "all" | "enabled" | "disabled";
+
+const sameMod = (a: InstalledMod, b: InstalledMod) =>
+  !!a.source?.modId && a.source.provider === b.source?.provider && a.source.modId === b.source.modId;
+
+/** Name of one component: the file's name on the mod page. */
+const componentLabel = (m: InstalledMod) => m.source?.fileName || m.name;
 
 export function LibraryPage({ view, onChoose }: { view?: LibraryView; onChoose: (d: DownloadEvent) => void }) {
   const qc = useQueryClient();
@@ -70,7 +76,7 @@ export function LibraryPage({ view, onChoose }: { view?: LibraryView; onChoose: 
     if (on) {
       const heroes = heroesOf(m.name, m.category);
       if (heroes.length) {
-        const others = (lib?.mods ?? []).filter((o) => o.enabled && o.id !== m.id && heroesOf(o.name, o.category).some((h) => heroes.includes(h)));
+        const others = (lib?.mods ?? []).filter((o) => o.enabled && o.id !== m.id && !sameMod(o, m) && heroesOf(o.name, o.category).some((h) => heroes.includes(h)));
         if (others.length) {
           setHeroClash({ mod: m, others, heroes: heroes.filter((h) => others.some((o) => heroesOf(o.name, o.category).includes(h))) });
           return;
@@ -166,6 +172,92 @@ export function LibraryPage({ view, onChoose }: { view?: LibraryView; onChoose: 
   };
 
   const activeProfile = lib?.profiles.find((p) => p.id === lib.activeProfile);
+
+  // Components of one mod (several files from the same mod page) sit under one parent row.
+  const groups = useMemo(() => {
+    const map = new Map<string, { key: string; mods: InstalledMod[] }>();
+    for (const m of mods) {
+      const key = m.source?.modId ? `${m.source.provider}:${m.source.modId}` : m.id;
+      const g = map.get(key);
+      if (g) g.mods.push(m);
+      else map.set(key, { key, mods: [m] });
+    }
+    for (const g of map.values()) g.mods.sort((a, b) => componentLabel(a).localeCompare(componentLabel(b)));
+    return [...map.values()];
+  }, [mods]);
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const toggleExpanded = (k: string) =>
+    setExpanded((s) => {
+      const n = new Set(s);
+      if (n.has(k)) n.delete(k);
+      else n.add(k);
+      return n;
+    });
+  const setGroup = (key: string, members: InstalledMod[], on: boolean) =>
+    run(key, async () => {
+      for (const m of members) if (m.enabled !== on) await api.setModEnabled(m.id, on);
+    });
+
+  const row = (m: InstalledMod, child: boolean) => (
+            <div key={m.id} className={clsx("flex items-center gap-4 border-b border-line px-4 py-3 last:border-0", child ? "bg-panel-2/40 py-2 pl-14" : "bg-panel")}>
+              <Toggle checked={m.enabled} disabled={busy === m.id || busy === "all"} onChange={(v) => toggle(m, v)} label={`Enable ${m.name}`} />
+              {!child && <div className="h-11 w-18 shrink-0 overflow-hidden rounded bg-panel-2">{m.thumbnailUrl && <img src={m.thumbnailUrl} className="h-full w-full object-cover" />}</div>}
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2">
+                  <span className={clsx("truncate text-sm", !child && "font-medium")}>{child ? componentLabel(m) : m.name}</span>
+                  {!child && m.source && <Badge>{m.source.provider === "nexus" ? "Nexus" : "GameBanana"}</Badge>}
+
+                </div>
+                <div className="truncate text-xs text-muted">
+                  {[!child && m.author && `by ${m.author}`, m.version && `v${m.version}`, formatBytes(m.size), `${m.files.length} file${m.files.length === 1 ? "" : "s"}`].filter(Boolean).join(" · ")}
+                </div>
+              </div>
+              {updates[m.id] && (
+                <Button variant="primary" className="!py-1 text-xs" onClick={() => update(m)} title={updates[m.id].file.name}>
+                  <ArrowUpCircle size={13} /> Update{updates[m.id].file.version ? ` to v${updates[m.id].file.version}` : ""}
+                </Button>
+              )}
+              <div className="relative">
+                <Button variant="ghost" onClick={() => setMenu(menu === m.id ? null : m.id)} aria-label="More">
+                  <MoreVertical size={15} />
+                </Button>
+                {menu === m.id && (
+                  <>
+                    <div className="fixed inset-0 z-10" onClick={() => setMenu(null)} />
+                    <div className="absolute top-full right-0 z-20 mt-1 w-52 overflow-hidden rounded-md border border-line bg-panel-2 py-1 text-sm shadow-xl" onClick={() => setMenu(null)}>
+                      <MenuItem icon={<FolderOpen size={14} />} onClick={() => api.openModFolder(m.id).catch((e) => toast(errText(e), "error"))}>
+                        Open files folder
+                      </MenuItem>
+                      {m.source && (
+                        <>
+                          <MenuItem icon={<ExternalLink size={14} />} onClick={() => openSource(m)}>
+                            Open mod page
+                          </MenuItem>
+                          <MenuItem
+                            icon={<Link2 size={14} />}
+                            onClick={() =>
+                              navigator.clipboard
+                                .writeText(modPageUrl(m.source!.provider, m.source!.modId))
+                                .then(() => toast("Link copied", "ok"), () => toast("Couldn't copy the link", "error"))
+                            }
+                          >
+                            Copy link
+                          </MenuItem>
+                        </>
+                      )}
+                      <MenuItem
+                        danger
+                        icon={<Trash2 size={14} />}
+                        onClick={() => confirm(`Uninstall ${m.name}? Its files are deleted.`) && run(m.id, () => api.uninstallMod(m.id))}
+                      >
+                        Uninstall
+                      </MenuItem>
+                    </div>
+                  </>
+                )}
+              </div>
+            </div>
+  );
 
   return (
     <div className="flex h-full flex-col">
@@ -311,66 +403,42 @@ export function LibraryPage({ view, onChoose }: { view?: LibraryView; onChoose: 
         )}
 
         <div className="overflow-hidden rounded-lg border border-line">
-          {mods.map((m) => (
-            <div key={m.id} className="flex items-center gap-4 border-b border-line bg-panel px-4 py-3 last:border-0">
-              <Toggle checked={m.enabled} disabled={busy === m.id || busy === "all"} onChange={(v) => toggle(m, v)} label={`Enable ${m.name}`} />
-              <div className="h-11 w-18 shrink-0 overflow-hidden rounded bg-panel-2">{m.thumbnailUrl && <img src={m.thumbnailUrl} className="h-full w-full object-cover" />}</div>
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2">
-                  <span className="truncate text-sm font-medium">{m.name}</span>
-                  {m.source && <Badge>{m.source.provider === "nexus" ? "Nexus" : "GameBanana"}</Badge>}
-
-                </div>
-                <div className="truncate text-xs text-muted">
-                  {[m.author && `by ${m.author}`, m.version && `v${m.version}`, formatBytes(m.size), `${m.files.length} file${m.files.length === 1 ? "" : "s"}`].filter(Boolean).join(" · ")}
-                </div>
-              </div>
-              {updates[m.id] && (
-                <Button variant="primary" className="!py-1 text-xs" onClick={() => update(m)} title={updates[m.id].file.name}>
-                  <ArrowUpCircle size={13} /> Update{updates[m.id].file.version ? ` to v${updates[m.id].file.version}` : ""}
-                </Button>
-              )}
-              <div className="relative">
-                <Button variant="ghost" onClick={() => setMenu(menu === m.id ? null : m.id)} aria-label="More">
-                  <MoreVertical size={15} />
-                </Button>
-                {menu === m.id && (
-                  <>
-                    <div className="fixed inset-0 z-10" onClick={() => setMenu(null)} />
-                    <div className="absolute top-full right-0 z-20 mt-1 w-52 overflow-hidden rounded-md border border-line bg-panel-2 py-1 text-sm shadow-xl" onClick={() => setMenu(null)}>
-                      <MenuItem icon={<FolderOpen size={14} />} onClick={() => api.openModFolder(m.id).catch((e) => toast(errText(e), "error"))}>
-                        Open files folder
-                      </MenuItem>
-                      {m.source && (
-                        <>
-                          <MenuItem icon={<ExternalLink size={14} />} onClick={() => openSource(m)}>
-                            Open mod page
-                          </MenuItem>
-                          <MenuItem
-                            icon={<Link2 size={14} />}
-                            onClick={() =>
-                              navigator.clipboard
-                                .writeText(modPageUrl(m.source!.provider, m.source!.modId))
-                                .then(() => toast("Link copied", "ok"), () => toast("Couldn't copy the link", "error"))
-                            }
-                          >
-                            Copy link
-                          </MenuItem>
-                        </>
-                      )}
-                      <MenuItem
-                        danger
-                        icon={<Trash2 size={14} />}
-                        onClick={() => confirm(`Uninstall ${m.name}? Its files are deleted.`) && run(m.id, () => api.uninstallMod(m.id))}
-                      >
-                        Uninstall
-                      </MenuItem>
+          {groups.map((g) => {
+            if (g.mods.length === 1) return row(g.mods[0], false);
+            const on = g.mods.filter((m) => m.enabled).length;
+            const first = g.mods[0];
+            const open = expanded.has(g.key) || !!filter.trim();
+            return (
+              <div key={g.key} className="border-b border-line last:border-0">
+                <div className="flex items-center gap-4 bg-panel px-4 py-3">
+                  <Toggle
+                    checked={on > 0}
+                    disabled={busy === g.key || busy === "all"}
+                    onChange={(v) => setGroup(g.key, g.mods, v)}
+                    label={`Enable all of ${first.name}`}
+                  />
+                  <div className="h-11 w-18 shrink-0 overflow-hidden rounded bg-panel-2">{first.thumbnailUrl && <img src={first.thumbnailUrl} className="h-full w-full object-cover" />}</div>
+                  <button className="min-w-0 flex-1 text-left" onClick={() => toggleExpanded(g.key)}>
+                    <div className="flex items-center gap-2">
+                      <ChevronRight size={14} className={clsx("shrink-0 text-muted transition", open && "rotate-90")} />
+                      <span className="truncate text-sm font-medium">{first.name}</span>
+                      {first.source && <Badge>{first.source.provider === "nexus" ? "Nexus" : "GameBanana"}</Badge>}
+                      {g.mods.some((m) => updates[m.id]) && <Badge tone="warn">Update</Badge>}
                     </div>
-                  </>
-                )}
+                    <div className="truncate pl-5 text-xs text-muted">
+                      {[first.author && `by ${first.author}`, `${g.mods.length} components, ${on} on`, formatBytes(g.mods.reduce((a, m) => a + m.size, 0))].filter(Boolean).join(" · ")}
+                    </div>
+                  </button>
+                  {first.source && (
+                    <Button variant="ghost" onClick={() => openSource(first)} title="Open mod page">
+                      <ExternalLink size={15} />
+                    </Button>
+                  )}
+                </div>
+                {open && <div className="border-t border-line">{g.mods.map((m) => row(m, true))}</div>}
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </div>
 

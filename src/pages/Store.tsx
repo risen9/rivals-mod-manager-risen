@@ -2,7 +2,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import clsx from "clsx";
 import { ChevronLeft, ChevronRight, Search, SlidersHorizontal, Star, Store as StoreIcon, X } from "lucide-react";
 import type React from "react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ModCard } from "../components/ModCard";
 import { QuickInstall } from "../components/QuickInstall";
 import { ModDetails } from "../components/ModDetails";
@@ -11,6 +11,7 @@ import type { LibraryView, Settings } from "../lib/api";
 import { formatCount } from "../lib/api";
 import { heroesOf } from "../lib/heroes";
 import { usePrefs } from "../lib/prefs";
+import { useSearchField, useStoreSearch } from "../lib/storeSearch";
 import { useInstalled } from "../lib/useInstalled";
 import { HEROES } from "../lib/heroes";
 import type { Filters, ModSummary } from "../lib/sources";
@@ -30,29 +31,44 @@ function useDebounced<T>(v: T, ms = 350) {
 export function StorePage({ settings, library }: { settings?: Settings; library?: LibraryView }) {
   const { source, setSource } = useUi();
   const provider = providers[source];
-  const [query, setQuery] = useState("");
-  const [category, setCategory] = useState("");
-  const [hero, setHero] = useState("");
-  const [filters, setFilters] = useState<Filters>(DEFAULT_FILTERS);
-  const [showFilters, setShowFilters] = useState(false);
-  const [hideInstalled, setHideInstalled] = useState(false);
+  const [query, setQuery] = useSearchField("query");
+  const [category, setCategory] = useSearchField("category");
+  const [hero, setHero] = useSearchField("hero");
+  const [filters, setFilters] = useSearchField("filters");
+  const [showFilters, setShowFilters] = useSearchField("showFilters");
+  const [hideInstalled, setHideInstalled] = useSearchField("hideInstalled");
   const debFilters = useDebounced(filters);
   const setF = (patch: Partial<Filters>) => setFilters((f) => ({ ...f, ...patch }));
   const activeFilters =
     (filters.withinDays ? 1 : 0) + (filters.minLikes ? 1 : 0) + (filters.minDownloads ? 1 : 0) + (filters.maxSizeMb ? 1 : 0) +
     (filters.author.trim() ? 1 : 0) + (filters.tag ? 1 : 0) + (hideInstalled ? 1 : 0);
-  const [sort, setSort] = useState(provider.sorts[0].id);
-  const [page, setPage] = useState(1);
+  const [storedSort, setSort] = useSearchField("sort");
+  const sort = provider.sorts.some((x) => x.id === storedSort) ? storedSort : provider.sorts[0].id;
+  const [page, setPage] = useSearchField("page");
   const [open, setOpen] = useState<ModSummary | null>(null);
   const q = useDebounced(query);
 
+  // Only a real change of source resets source-specific choices, not coming back to this page.
   useEffect(() => {
-    setCategory("");
-    setFilters((f) => ({ ...f, tag: "", minDownloads: 0, maxSizeMb: 0 }));
-    setSort(providers[source].sorts[0].id);
-    setPage(1);
-  }, [source]);
-  useEffect(() => setPage(1), [q, category, hero, sort, debFilters]);
+    const st = useStoreSearch.getState();
+    if (st.source === source) return;
+    if (st.source) {
+      setCategory("");
+      setFilters((f) => ({ ...f, tag: "", minDownloads: 0, maxSizeMb: 0 }));
+      setSort(providers[source].sorts[0].id);
+    }
+    st.set("source", source);
+  }, [source]); // eslint-disable-line react-hooks/exhaustive-deps
+  const searchKey = JSON.stringify([source, q, category, hero, sort, debFilters]);
+  useEffect(() => {
+    const st = useStoreSearch.getState();
+    if (st.pageKey === searchKey) return;
+    if (st.pageKey) {
+      setPage(1);
+      st.set("scrollTop", 0);
+    }
+    st.set("pageKey", searchKey);
+  }, [searchKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const tags = useQuery({ queryKey: ["tags", source], queryFn: () => provider.tags?.() ?? Promise.resolve([]), enabled: provider.supports.tags, staleTime: 60 * 60_000 });
 
   const cats = useQuery({ queryKey: ["categories", source], queryFn: () => provider.categories(), staleTime: 60 * 60_000 });
@@ -63,8 +79,16 @@ export function StorePage({ settings, library }: { settings?: Settings; library?
   });
 
   const installed = useInstalled(library);
+  // Put the list back where it was when coming back to the store.
+  const scroller = useRef<HTMLDivElement>(null);
+  const restored = useRef(false);
+  useLayoutEffect(() => {
+    if (restored.current || !scroller.current || !(favOnly || res.data)) return;
+    restored.current = true;
+    scroller.current.scrollTop = useStoreSearch.getState().scrollTop;
+  });
   const [quick, setQuick] = useState<ModSummary | null>(null);
-  const [favOnly, setFavOnly] = useState(false);
+  const [favOnly, setFavOnly] = useSearchField("favOnly");
   const favorites = usePrefs((s) => s.favorites);
   const favList = useMemo(() => {
     const words = q.trim().toLowerCase();
@@ -243,7 +267,7 @@ export function StorePage({ settings, library }: { settings?: Settings; library?
         </div>
       )}
 
-      <div className="relative flex-1 overflow-auto px-6 pb-6">
+      <div ref={scroller} onScroll={(e) => useStoreSearch.getState().set("scrollTop", e.currentTarget.scrollTop)} className="relative flex-1 overflow-auto px-6 pb-6">
         {!favOnly && res.isFetching && (
           <div className="absolute top-1 right-6">
             <Spinner />
