@@ -46,6 +46,9 @@ struct AppState {
     settings: Mutex<Settings>,
     store: Mutex<Store>,
     pending_nxm: Mutex<Vec<String>>,
+    /// nxm links seen recently. Windows reports one click twice (through
+    /// single-instance and through deep-link), so repeats are dropped.
+    recent_nxm: Mutex<Vec<(String, std::time::Instant)>>,
 }
 
 impl AppState {
@@ -483,7 +486,24 @@ fn queue_links(app: &AppHandle, urls: Vec<String>) {
     if nxm.is_empty() {
         return;
     }
-    app.state::<AppState>().pending_nxm.lock().unwrap().extend(nxm);
+    let state = app.state::<AppState>();
+    let nxm: Vec<String> = {
+        let mut recent = state.recent_nxm.lock().unwrap();
+        recent.retain(|(_, t)| t.elapsed().as_secs() < 60);
+        nxm.into_iter()
+            .filter(|u| {
+                if recent.iter().any(|(r, _)| r == u) {
+                    return false;
+                }
+                recent.push((u.clone(), std::time::Instant::now()));
+                true
+            })
+            .collect()
+    };
+    if nxm.is_empty() {
+        return;
+    }
+    state.pending_nxm.lock().unwrap().extend(nxm);
     app.emit("nxm-pending", ()).ok();
     if let Some(w) = app.get_webview_window("main") {
         w.unminimize().ok();
@@ -511,7 +531,7 @@ pub fn run() {
                 .and_then(|s| serde_json::from_str(&s).ok())
                 .unwrap_or(Settings { auto_enable: true, blur_adult: true, ..Default::default() });
             let store = Store::load(data_dir.join("library.json"));
-            app.manage(AppState { data_dir, settings: Mutex::new(settings), store: Mutex::new(store), pending_nxm: Mutex::new(vec![]) });
+            app.manage(AppState { data_dir, settings: Mutex::new(settings), store: Mutex::new(store), pending_nxm: Mutex::new(vec![]), recent_nxm: Mutex::new(vec![]) });
 
             if let Ok(Some(urls)) = app.deep_link().get_current() {
                 queue_links(app.handle(), urls.into_iter().map(|u| u.to_string()).collect());

@@ -64,6 +64,11 @@ export default function App() {
     const drainLinks = async () => {
       const links = await api.takePendingLinks();
       for (const link of links) {
+        // Never start a second copy of a file that's already downloading.
+        const busy = Object.values(useUi.getState().downloads).some(
+          (d) => d.provider === "nexus" && d.modId === link.modId && d.fileId === link.fileId && ["queued", "downloading", "extracting"].includes(d.status),
+        );
+        if (busy) continue;
         setPage("downloads");
         api.installFromNexus(link).catch((e) => toast(errText(e), "error"));
       }
