@@ -1,10 +1,13 @@
-import { Download as DownloadIcon, Trash2 } from "lucide-react";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { Download as DownloadIcon, ExternalLink, RotateCcw, Trash2 } from "lucide-react";
 import { Badge, Button, Empty, PageHeader } from "../components/ui";
 import type { DownloadEvent } from "../lib/api";
 import { formatBytes } from "../lib/api";
+import { retryDownload } from "../lib/install";
 import { useUi } from "../lib/store";
 
 const label: Record<DownloadEvent["status"], string> = {
+  browser: "Waiting for your click on Nexus",
   queued: "Starting",
   downloading: "Downloading",
   extracting: "Extracting",
@@ -22,7 +25,7 @@ export function DownloadsPage({ onChoose }: { onChoose: (d: DownloadEvent) => vo
         title="Downloads"
         subtitle="Downloads from the Mods Store and from “Mod Manager Download” links on Nexus."
         actions={
-          <Button onClick={clearFinished} disabled={!list.some((d) => ["installed", "error"].includes(d.status))}>
+          <Button onClick={clearFinished} disabled={!list.some((d) => ["installed", "error", "browser"].includes(d.status))}>
             Clear finished
           </Button>
         }
@@ -41,7 +44,7 @@ export function DownloadsPage({ onChoose }: { onChoose: (d: DownloadEvent) => vo
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
                   <span className="truncate text-sm font-medium">{d.name}</span>
-                  <Badge tone={d.status === "installed" ? "ok" : d.status === "error" ? "danger" : d.status === "choose" ? "warn" : "muted"}>{label[d.status]}</Badge>
+                  <Badge tone={d.status === "installed" ? "ok" : d.status === "error" ? "danger" : d.status === "choose" || d.status === "browser" ? "warn" : "muted"}>{label[d.status]}</Badge>
                   <Badge>{d.provider === "nexus" ? "Nexus" : "GameBanana"}</Badge>
                 </div>
                 {d.status === "downloading" && (
@@ -56,13 +59,26 @@ export function DownloadsPage({ onChoose }: { onChoose: (d: DownloadEvent) => vo
                   </>
                 )}
                 {d.error && <div className="selectable mt-1 text-xs text-danger">{d.error}</div>}
+                {d.status === "browser" && (
+                  <div className="mt-1 text-xs text-muted">Click “Slow download” on the Nexus page that opened. The download starts here on its own.</div>
+                )}
               </div>
               {d.status === "choose" && (
                 <Button variant="primary" onClick={() => onChoose(d)}>
                   Choose options
                 </Button>
               )}
-              {["installed", "error"].includes(d.status) && (
+              {d.status === "browser" && (
+                <Button variant="ghost" title="Open the Nexus page again" onClick={() => openUrl(`https://www.nexusmods.com/marvelrivals/mods/${d.modId}?tab=files&file_id=${d.fileId}&nmm=1`)}>
+                  <ExternalLink size={15} /> Open page
+                </Button>
+              )}
+              {d.status === "error" && d.modId > 0 && (
+                <Button onClick={() => retryDownload(d)}>
+                  <RotateCcw size={14} /> Retry
+                </Button>
+              )}
+              {["installed", "error", "browser"].includes(d.status) && (
                 <Button variant="ghost" onClick={() => removeDownload(d.id)} aria-label="Remove">
                   <Trash2 size={15} />
                 </Button>

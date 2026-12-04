@@ -112,7 +112,8 @@ export interface DownloadEvent {
   fileId: number;
   name: string;
   thumbnailUrl?: string | null;
-  status: "queued" | "downloading" | "extracting" | "choose" | "installed" | "error";
+  /** "browser" is client-only: a free Nexus download waiting for the user's click on the site. */
+  status: "browser" | "queued" | "downloading" | "extracting" | "choose" | "installed" | "error";
   received: number;
   total: number;
   error?: string | null;
@@ -132,6 +133,11 @@ export const api = {
   setModEnabled: (id: string, enabled: boolean) => invoke<void>("set_mod_enabled", { id, enabled }),
   uninstallMod: (id: string) => invoke<void>("uninstall_mod", { id }),
   importUnmanaged: (stem: string) => invoke<InstalledMod>("import_unmanaged", { stem }),
+  deleteUnmanaged: (stem: string) => invoke<number>("delete_unmanaged", { stem }),
+  openModFolder: (id: string) => invoke<void>("open_mod_folder", { id }),
+  backupMods: (dest: string) => invoke<number>("backup_mods", { dest }),
+  restoreMods: (src: string) => invoke<{ restored: number; skipped: number }>("restore_mods", { src }),
+  clearDownloadCache: () => invoke<number>("clear_download_cache"),
   applyProfile: (id: string) => invoke<void>("apply_profile", { id }),
   createProfile: (name: string, copyCurrent: boolean) => invoke<Profile>("create_profile", { name, copyCurrent }),
   renameProfile: (id: string, name: string) => invoke<void>("rename_profile", { id, name }),

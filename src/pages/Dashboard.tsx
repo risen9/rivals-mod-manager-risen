@@ -2,10 +2,17 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import clsx from "clsx";
 import { AlertTriangle, CheckCircle2, CircleDashed, Download, FolderOpen, Library, Store, XCircle } from "lucide-react";
 import type { ReactNode } from "react";
+import { useState } from "react";
+import { ModDetails } from "../components/ModDetails";
+import { ModRow } from "../components/ModRow";
+import { QuickInstall } from "../components/QuickInstall";
 import { Button, PageHeader } from "../components/ui";
 import type { GameStatus, LibraryView, Settings } from "../lib/api";
 import { api, formatBytes } from "../lib/api";
+import type { ModSummary } from "../lib/sources";
+import { DEFAULT_FILTERS, providers } from "../lib/sources";
 import { errText, useUi } from "../lib/store";
+import { useInstalled } from "../lib/useInstalled";
 
 function Row({ ok, warn, title, children, action }: { ok: boolean; warn?: boolean; title: string; children: ReactNode; action?: ReactNode }) {
   return (
@@ -35,7 +42,21 @@ function Stat({ icon, label, value, onClick }: { icon: ReactNode; label: string;
 }
 
 export function DashboardPage({ status, library, settings }: { status?: GameStatus; library?: LibraryView; settings?: Settings }) {
-  const { setPage, toast, downloads } = useUi();
+  const { setPage, toast, downloads, source } = useUi();
+  const installed = useInstalled(library);
+  const [detail, setDetail] = useState<ModSummary | null>(null);
+  const [quick, setQuick] = useState<ModSummary | null>(null);
+  const blurAdult = settings?.blurAdult !== false;
+  const rowProps = {
+    source,
+    showAdult: !!settings?.showAdult,
+    blurAdult,
+    installed: installed.mods,
+    onOpen: setDetail,
+    onDownload: setQuick,
+    onMore: () => setPage("store"),
+  };
+  const sorts = providers[source].sorts;
   const mods = library?.library.mods ?? [];
   const enabled = mods.filter((m) => m.enabled);
   const active = Object.values(downloads).filter((d) => ["queued", "downloading", "extracting"].includes(d.status)).length;
@@ -51,6 +72,9 @@ export function DashboardPage({ status, library, settings }: { status?: GameStat
           <Stat icon={<Download size={18} />} label="Downloading" value={active} onClick={() => setPage("downloads")} />
           <Stat icon={<FolderOpen size={18} />} label="Enabled size" value={formatBytes(enabled.reduce((a, m) => a + m.size, 0))} />
         </div>
+
+        <ModRow title="Trending this week" params={{ sort: sorts[0].id, filters: { ...DEFAULT_FILTERS, dateField: "updated", withinDays: 7 } }} {...rowProps} />
+        <ModRow title="New" params={{ sort: sorts.find((x) => x.id === "createdAt" || x.id === "newest")!.id }} {...rowProps} />
 
         <section>
           <h2 className="mb-2 text-sm font-semibold text-muted">Game setup</h2>
@@ -136,6 +160,8 @@ export function DashboardPage({ status, library, settings }: { status?: GameStat
           </section>
         )}
       </div>
+      <QuickInstall mod={quick} installed={installed.files} onClose={() => setQuick(null)} />
+      <ModDetails mod={detail} onClose={() => setDetail(null)} installedFileIds={installed.files} blurAdult={blurAdult} />
     </div>
   );
 }

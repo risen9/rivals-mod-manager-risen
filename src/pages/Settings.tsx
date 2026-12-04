@@ -1,13 +1,15 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getVersion } from "@tauri-apps/api/app";
-import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { CheckCircle2, Link2, Search } from "lucide-react";
+import clsx from "clsx";
+import { Archive, ArchiveRestore, Check, CheckCircle2, Link2, Search, Trash2 } from "lucide-react";
 import type { ReactNode } from "react";
 import { useEffect, useState } from "react";
 import { Badge, Button, PageHeader, Toggle } from "../components/ui";
 import type { Settings } from "../lib/api";
-import { api } from "../lib/api";
+import { api, formatBytes } from "../lib/api";
+import { ACCENTS, usePrefs } from "../lib/prefs";
 import { errText, useUi } from "../lib/store";
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -25,6 +27,38 @@ export function SettingsPage({ settings }: { settings?: Settings }) {
   const [key, setKey] = useState("");
   const [checking, setChecking] = useState(false);
   useEffect(() => setKey(settings?.nexusApiKey ?? ""), [settings?.nexusApiKey]);
+  const { accent, setAccent, sidebarCollapsed, setSidebarCollapsed } = usePrefs();
+  const waiting = useUi((s) => Object.values(s.downloads).some((d) => ["queued", "downloading", "extracting", "choose"].includes(d.status)));
+  const [storageBusy, setStorageBusy] = useState(false);
+  const storage = async (fn: () => Promise<void>) => {
+    setStorageBusy(true);
+    try {
+      await fn();
+    } catch (e) {
+      toast(errText(e), "error");
+    } finally {
+      setStorageBusy(false);
+    }
+  };
+  const backup = () =>
+    storage(async () => {
+      const stamp = new Date().toISOString().slice(0, 10);
+      const dest = await saveDialog({ title: "Save a backup of ~mods", defaultPath: `rivals-mods-backup-${stamp}.zip`, filters: [{ name: "Zip", extensions: ["zip"] }] });
+      if (!dest) return;
+      const n = await api.backupMods(dest);
+      toast(`Backed up ${n} files from ~mods`, "ok");
+    });
+  const restore = () =>
+    storage(async () => {
+      const src = await openDialog({ title: "Pick a ~mods backup", filters: [{ name: "Zip", extensions: ["zip"] }] });
+      if (!src) return;
+      const r = await api.restoreMods(src as string);
+      toast(
+        `Restored ${r.restored} files${r.skipped ? `, skipped ${r.skipped} already in ~mods` : ""}. Import them from My Mods to manage them.`,
+        "ok",
+      );
+      refresh();
+    });
   const nxm = useQuery({ queryKey: ["nxm"], queryFn: api.isNxmHandler });
   const version = useQuery({ queryKey: ["version"], queryFn: getVersion });
   const refresh = () => {
@@ -169,6 +203,69 @@ export function SettingsPage({ settings }: { settings?: Settings }) {
             </div>
             <Toggle checked={settings?.blurAdult !== false} disabled={!settings?.showAdult} onChange={(v) => save({ blurAdult: v })} />
           </label>
+        </Section>
+
+        <Section title="Appearance">
+          <div>
+            <div className="mb-2 text-sm">Accent color</div>
+            <div className="flex flex-wrap gap-2">
+              {ACCENTS.map((a) => (
+                <button
+                  key={a.id}
+                  title={a.name}
+                  onClick={() => setAccent(a.id)}
+                  className={clsx("flex h-8 w-8 items-center justify-center rounded-full border-2", accent === a.id ? "border-fg" : "border-transparent")}
+                  style={{ background: a.color, color: a.fg }}
+                >
+                  {accent === a.id && <Check size={15} />}
+                </button>
+              ))}
+            </div>
+          </div>
+          <label className="flex items-center justify-between gap-4">
+            <div>
+              <div className="text-sm">Compact sidebar</div>
+              <div className="text-xs text-muted">Show icons only, for more room in the store.</div>
+            </div>
+            <Toggle checked={sidebarCollapsed} onChange={setSidebarCollapsed} />
+          </label>
+        </Section>
+
+        <Section title="Storage">
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <div className="text-sm">Back up ~mods</div>
+              <div className="text-xs text-muted">
+                Saves every file in ~mods to a zip. Restoring adds the files back without overwriting anything; they show up in My Mods to import.
+              </div>
+            </div>
+            <div className="flex shrink-0 gap-2">
+              <Button onClick={backup} disabled={storageBusy}>
+                <Archive size={14} /> Back up
+              </Button>
+              <Button onClick={restore} disabled={storageBusy}>
+                <ArchiveRestore size={14} /> Restore
+              </Button>
+            </div>
+          </div>
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <div className="text-sm">Clear download cache</div>
+              <div className="text-xs text-muted">Deletes leftover downloads and unpacked archives. Installed mods aren't touched.</div>
+            </div>
+            <Button
+              disabled={storageBusy || waiting}
+              title={waiting ? "Wait for downloads to finish first" : undefined}
+              onClick={() =>
+                storage(async () => {
+                  const freed = await api.clearDownloadCache();
+                  toast(freed ? `Freed ${formatBytes(freed)}` : "The cache was already empty", "ok");
+                })
+              }
+            >
+              <Trash2 size={14} /> Clear cache
+            </Button>
+          </div>
         </Section>
 
         <Section title="About">

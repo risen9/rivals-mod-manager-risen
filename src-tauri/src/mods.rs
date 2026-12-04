@@ -180,11 +180,25 @@ impl Store {
             }
         }
 
-        // Reinstalling (or updating) a mod from the same page replaces the old copy.
-        if let Some(src) = &meta.source
-            && let Some(old) = self.lib.mods.iter().find(|m| m.source.as_ref().is_some_and(|s| s.provider == src.provider && s.mod_id == src.mod_id)).map(|m| m.id.clone()) {
+        // Reinstalling or updating a file from the same mod page replaces the
+        // old copy: same file id, or the same pak names (a newer version).
+        // Other components of that mod (different paks) stay installed.
+        if let Some(src) = &meta.source {
+            let new_names: HashSet<String> = files.keys().map(|n| n.to_lowercase()).collect();
+            let replaced: Vec<String> = self
+                .lib
+                .mods
+                .iter()
+                .filter(|m| {
+                    m.source.as_ref().is_some_and(|s| s.provider == src.provider && s.mod_id == src.mod_id)
+                        && (m.source.as_ref().is_some_and(|s| s.file_id == src.file_id) || m.files.iter().any(|f| new_names.contains(&f.to_lowercase())))
+                })
+                .map(|m| m.id.clone())
+                .collect();
+            for old in replaced {
                 self.uninstall(g, &old)?;
             }
+        }
 
         let owned: HashSet<String> = self.lib.mods.iter().flat_map(|m| m.files.iter().map(|f| f.to_lowercase())).collect();
         for name in files.keys() {
@@ -392,6 +406,21 @@ impl Store {
 
     /// Mods whose file names collide. With flat names this can only happen
     /// across disabled mods (enabled ones can't share a file on disk).
+    /// Delete files in ~mods that no managed mod owns (by file stem).
+    pub fn delete_unmanaged(&self, g: &GamePaths, stem: &str) -> Result<usize> {
+        let files: Vec<String> = self.unmanaged(g).into_iter().filter(|n| Path::new(n).file_stem().is_some_and(|s| s.to_string_lossy() == stem)).collect();
+        for f in &files {
+            fs::remove_file(g.mods().join(f))?;
+        }
+        Ok(files.len())
+    }
+
+    /// Folder that holds a mod's files right now.
+    pub fn mod_dir(&self, g: &GamePaths, id: &str) -> Result<PathBuf> {
+        let m = &self.lib.mods[self.find(id)?];
+        Ok(if m.enabled { g.mods() } else { g.library().join(&m.id) })
+    }
+
     pub fn conflicts(&self) -> Vec<Conflict> {
         let mut by_file: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for m in &self.lib.mods {
@@ -436,6 +465,50 @@ pub fn stage(g: &GamePaths, archive_path: &Path) -> Result<Staged> {
     Ok(Staged { staging_id, scan })
 }
 
+/// Zip every file in ~mods (paks are already compressed, so store them as is).
+pub fn backup_mods(g: &GamePaths, dest: &Path) -> Result<usize> {
+    let out = fs::File::create(dest).with_context(|| format!("creating {}", dest.display()))?;
+    let mut zip = zip::ZipWriter::new(out);
+    let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored).large_file(true);
+    let mut n = 0;
+    for e in walkdir::WalkDir::new(g.mods()).into_iter().filter_map(|e| e.ok()).filter(|e| e.file_type().is_file()) {
+        let rel = e.path().strip_prefix(g.mods())?.to_string_lossy().replace('\\', "/");
+        zip.start_file(rel, opts)?;
+        std::io::copy(&mut fs::File::open(e.path())?, &mut zip)?;
+        n += 1;
+    }
+    zip.finish()?;
+    Ok(n)
+}
+
+/// Put files from a backup zip back into ~mods. Never overwrites: files that
+/// already exist are skipped. Restored files show up as "not managed" until
+/// the user imports them.
+pub fn restore_mods(g: &GamePaths, src: &Path) -> Result<(usize, usize)> {
+    let mut zip = zip::ZipArchive::new(fs::File::open(src)?)?;
+    fs::create_dir_all(g.mods())?;
+    let (mut restored, mut skipped) = (0, 0);
+    for i in 0..zip.len() {
+        let mut entry = zip.by_index(i)?;
+        if entry.is_dir() {
+            continue;
+        }
+        let Some(name) = entry.enclosed_name().and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string())) else { continue };
+        let lower = name.to_lowercase();
+        if ![".pak", ".utoc", ".ucas", ".sig"].iter().any(|ext| lower.ends_with(ext)) {
+            continue;
+        }
+        let to = g.mods().join(&name);
+        if to.exists() {
+            skipped += 1;
+            continue;
+        }
+        std::io::copy(&mut entry, &mut fs::File::create(&to)?)?;
+        restored += 1;
+    }
+    Ok((restored, skipped))
+}
+
 fn is_simple_id(s: &str) -> bool {
     !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
@@ -472,6 +545,22 @@ mod tests {
             z.write_all(b"data").unwrap();
         }
         z.finish().unwrap();
+    }
+
+    #[test]
+    fn backup_restore_and_delete_unmanaged() {
+        let (root, g) = fake_game();
+        fs::create_dir_all(g.mods()).unwrap();
+        fs::write(g.mods().join("Loose_P.pak"), b"x").unwrap();
+        fs::write(g.mods().join("Loose_P.utoc"), b"y").unwrap();
+        let zip = root.join("backup.zip");
+        assert_eq!(backup_mods(&g, &zip).unwrap(), 2);
+        let st = Store::load(root.join("lib.json"));
+        assert_eq!(st.delete_unmanaged(&g, "Loose_P").unwrap(), 2);
+        assert!(st.unmanaged(&g).is_empty());
+        assert_eq!(restore_mods(&g, &zip).unwrap(), (2, 0));
+        assert_eq!(restore_mods(&g, &zip).unwrap(), (0, 2));
+        fs::remove_dir_all(root).ok();
     }
 
     #[test]
@@ -513,6 +602,24 @@ mod tests {
         // Reload from disk keeps state.
         let s2 = Store::load(root.join("library.json"));
         assert_eq!(s2.lib.mods.len(), 2);
+
+        // Two components of one Nexus mod live side by side; a newer file
+        // with the same paks replaces its older copy.
+        let src = |file_id| Some(ModSource { provider: "nexus".into(), mod_id: 7, file_id, file_name: String::new(), file_version: String::new() });
+        let za = root.join("c1.zip");
+        make_zip(&za, &["Body_P.pak"]);
+        let zb = root.join("c2.zip");
+        make_zip(&zb, &["Hair_P.pak"]);
+        let st = s.stage(&g, &za).unwrap();
+        s.finalize(&g, &st.staging_id, &[0], InstallMeta { name: "Body".into(), source: src(1), ..Default::default() }, true).unwrap();
+        let st = s.stage(&g, &zb).unwrap();
+        s.finalize(&g, &st.staging_id, &[0], InstallMeta { name: "Hair".into(), source: src(2), ..Default::default() }, true).unwrap();
+        assert!(g.mods().join("Body_P.pak").exists() && g.mods().join("Hair_P.pak").exists());
+        let zc = root.join("c1v2.zip");
+        make_zip(&zc, &["Body_P.pak"]);
+        let st = s.stage(&g, &zc).unwrap();
+        s.finalize(&g, &st.staging_id, &[0], InstallMeta { name: "Body v2".into(), source: src(3), ..Default::default() }, true).unwrap();
+        assert_eq!(s.lib.mods.iter().filter(|m| m.source.as_ref().is_some_and(|x| x.mod_id == 7)).count(), 2);
 
         s.uninstall(&g, &m.id).unwrap();
         assert!(!g.mods().join("Skin_9999999_P.pak").exists());

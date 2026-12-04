@@ -178,6 +178,58 @@ fn import_unmanaged(state: State<AppState>, stem: String) -> CmdResult<Installed
 }
 
 #[tauri::command]
+fn delete_unmanaged(state: State<AppState>, stem: String) -> CmdResult<usize> {
+    let g = state.game()?;
+    state.store.lock().unwrap().delete_unmanaged(&g, &stem).map_err(err)
+}
+
+#[tauri::command]
+fn open_mod_folder(app: AppHandle, state: State<AppState>, id: String) -> CmdResult<()> {
+    let g = state.game()?;
+    let dir = state.store.lock().unwrap().mod_dir(&g, &id).map_err(err)?;
+    std::fs::create_dir_all(&dir).map_err(err)?;
+    app.opener().open_path(dir.to_string_lossy(), None::<&str>).map_err(err)
+}
+
+#[tauri::command]
+async fn backup_mods(state: State<'_, AppState>, dest: String) -> CmdResult<usize> {
+    let g = state.game()?;
+    tauri::async_runtime::spawn_blocking(move || mods::backup_mods(&g, std::path::Path::new(&dest))).await.map_err(err)?.map_err(err)
+}
+
+#[derive(Serialize)]
+struct RestoreResult {
+    restored: usize,
+    skipped: usize,
+}
+
+#[tauri::command]
+async fn restore_mods(state: State<'_, AppState>, src: String) -> CmdResult<RestoreResult> {
+    let g = state.game()?;
+    let (restored, skipped) = tauri::async_runtime::spawn_blocking(move || mods::restore_mods(&g, std::path::Path::new(&src))).await.map_err(err)?.map_err(err)?;
+    Ok(RestoreResult { restored, skipped })
+}
+
+fn dir_size(p: &std::path::Path) -> u64 {
+    walkdir::WalkDir::new(p).into_iter().filter_map(|e| e.ok()).filter_map(|e| e.metadata().ok()).filter(|m| m.is_file()).map(|m| m.len()).sum()
+}
+
+/// Delete leftover downloads and unpacked archives. Returns bytes freed.
+#[tauri::command]
+fn clear_download_cache(state: State<AppState>) -> u64 {
+    let mut dirs = vec![state.data_dir.join("downloads")];
+    if let Ok(g) = state.game() {
+        dirs.push(g.staging());
+    }
+    let mut freed = 0;
+    for d in dirs {
+        freed += dir_size(&d);
+        std::fs::remove_dir_all(&d).ok();
+    }
+    freed
+}
+
+#[tauri::command]
 fn apply_profile(state: State<AppState>, id: String) -> CmdResult<()> {
     with_store!(state, |st, g| st.apply_profile(&g, &id))
 }
@@ -481,6 +533,11 @@ pub fn run() {
             set_mod_enabled,
             uninstall_mod,
             import_unmanaged,
+            delete_unmanaged,
+            open_mod_folder,
+            backup_mods,
+            restore_mods,
+            clear_download_cache,
             apply_profile,
             create_profile,
             rename_profile,

@@ -18,25 +18,35 @@ Browse Nexus Mods and GameBanana inside the app, install with one click, and swi
 
 ## Features
 
-- **Built-in Mods Store.** Browse, search and preview mods from **Nexus Mods** and **GameBanana** without leaving the app, and switch sources with one click.
+- **Built-in Mods Store.** Browse, search and preview mods from **Nexus Mods** and **GameBanana** without leaving the app, and switch sources with one click. The Dashboard shows what's trending this week and what's new.
 - **Filters that actually help.** Filter by hero, category, updated or uploaded date, minimum likes or endorsements, downloads, file size, author and tag, or hide mods you already have.
-- **One-click installs.** The app downloads the archive, unpacks `.zip`, `.7z` and `.rar` files (including archives inside archives) and puts the `.pak`, `.utoc` and `.ucas` files in the right place. If a mod ships several variants, it asks which ones you want.
-- **Enable or disable instantly.** Mods you turn off are moved out of the game's folder, not deleted, so turning them back on takes no time.
-- **Profiles.** Keep named sets of mods, such as "Ranked-safe" or "Funny skins", and switch between them.
+- **One-click installs, with a choice of parts.** Every card has a download button. Mods with several files (body and hair parts, color variants, optional add-ons) let you tick exactly the ones you want, and they install side by side. The app unpacks `.zip`, `.7z` and `.rar` files (including archives inside archives) and puts the `.pak`, `.utoc` and `.ucas` files in the right place.
+- **Drag and drop.** Drop an archive or `.pak` anywhere on the window to install it.
+- **Favorites.** Star mods to keep a shortlist, then show only your favorites in the store.
+- **Enable or disable instantly.** Mods you turn off are moved out of the game's folder, not deleted, so turning them back on takes no time. Filter My Mods by enabled or disabled, or disable everything at once.
+- **Hero clash warnings.** Turning on a second skin for the same hero asks whether to swap them or keep both.
+- **Profiles you can share.** Keep named sets of mods, such as "Ranked-safe" or "Funny skins", and switch between them. Share a profile as a code, and a friend can import it to get the same mods.
 - **Launch Modded / Launch Vanilla.** Vanilla mode moves every mod out of the game's folder before it starts the game, and Modded puts your profile back.
-- **Update checks.** See which installed mods have newer files on their mod page.
+- **Mod updates.** See which installed mods have newer files and update them with one click. The old copy is replaced.
+- **Downloads you can follow.** Progress for every download, a retry button when one fails, and free Nexus downloads stay listed while they wait for your click on the site.
 - **Setup checks.** The app finds your game automatically and checks that the signature bypass and the optional Project Galacta loader are installed. It also warns about unknown `.asi` plugins.
-- **Plays nicely with existing setups.** Mods already in `~mods`, for example ones Vortex put there, stay untouched until you choose to import them.
+- **Plays nicely with existing setups.** Mods already in `~mods`, for example ones Vortex put there, stay untouched until you choose to import or delete them.
+- **Backups.** Save everything in `~mods` to a zip and restore it later, and clear the download cache in one click.
+- **Your look.** Pick an accent color and collapse the sidebar to icons.
 - **Auto-updates.** New versions install with one click, and each update is signature-checked.
 
 <table>
   <tr>
+    <td><img src="docs/screenshots/picker.png" alt="Choosing which files of a mod to install" /></td>
     <td><img src="docs/screenshots/filters.png" alt="Store filters" /></td>
-    <td><img src="docs/screenshots/library.png" alt="My Mods with profiles" /></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/dashboard.png" alt="Dashboard with setup checks" /></td>
+    <td><img src="docs/screenshots/library.png" alt="My Mods with profiles" /></td>
+    <td><img src="docs/screenshots/dashboard.png" alt="Dashboard with trending and new mods" /></td>
+  </tr>
+  <tr>
     <td><img src="docs/screenshots/settings.png" alt="Settings" /></td>
+    <td></td>
   </tr>
 </table>
 
@@ -45,7 +55,7 @@ Browse Nexus Mods and GameBanana inside the app, install with one click, and swi
 1. Download the latest **`Rivals.Mod.Manager_x.y.z_x64-setup.exe`** from [Releases](https://github.com/risen9/rivals-mod-manager-risen/releases/latest) and run it. No admin rights needed.
 2. Open the app. It finds Marvel Rivals through Steam on its own. If it doesn't, go to **Settings → Game → Browse…** and pick the `MarvelRivals` folder.
 3. Check the **Dashboard**. Pak mods need the **signature bypass** (the [Rivals SIG Bypasser](https://www.nexusmods.com/marvelrivals/mods/2940)) in `MarvelGame\Marvel\Binaries\Win64`. The Dashboard shows whether it's installed and links to it if it's missing.
-4. Browse the **Mods Store**, press **Install** on a file, and hit **Launch Modded**.
+4. Browse the **Mods Store**, press the download button on a mod (or drop an archive on the window), and hit **Launch Modded**.
 
 ### Using Nexus Mods
 
@@ -78,6 +88,9 @@ Nexus has categories for only some heroes, and many hero mods sit under plain "C
 
 **Can I keep using Vortex?**
 Yes, but don't manage the same mod in both apps. Files Vortex placed in `~mods` show up under **My Mods** as "not managed", and you can import them.
+
+**How do I share my setup with a friend?**
+In **My Mods**, pick the profile and press **Share** to copy its code. Your friend presses **Import** and pastes it. Mods installed from a file can't be shared this way, because the app doesn't know where they came from.
 
 **The app says a file "already exists in ~mods".**
 Two mods ship a pak with the same file name, and only one of them can be enabled at a time. Disable or uninstall the other one first.

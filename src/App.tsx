@@ -1,11 +1,15 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { FileDown } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ChoiceModal } from "./components/ChoiceModal";
 import { Sidebar } from "./components/Sidebar";
 import { Toasts } from "./components/Toasts";
 import type { DownloadEvent } from "./lib/api";
 import { api } from "./lib/api";
+import { installLocalFile, onDownloadEvent } from "./lib/install";
+import { applyAccent, usePrefs } from "./lib/prefs";
 import { errText, useUi } from "./lib/store";
 import { DashboardPage } from "./pages/Dashboard";
 import { DownloadsPage } from "./pages/Downloads";
@@ -15,8 +19,30 @@ import { StorePage } from "./pages/Store";
 
 export default function App() {
   const qc = useQueryClient();
-  const { page, setPage, upsertDownload, toast } = useUi();
+  const { page, setPage, toast } = useUi();
   const [choice, setChoice] = useState<DownloadEvent | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const accent = usePrefs((s) => s.accent);
+  useEffect(() => applyAccent(accent), [accent]);
+
+  // Drop archives or paks anywhere on the window to install them.
+  useEffect(() => {
+    const un = getCurrentWebview().onDragDropEvent(async (e) => {
+      const p = e.payload;
+      if (p.type === "enter") setDragging(p.paths.some((x) => /\.(zip|7z|rar|pak)$/i.test(x)));
+      else if (p.type === "leave") setDragging(false);
+      else if (p.type === "drop") {
+        setDragging(false);
+        const files = p.paths.filter((x) => /\.(zip|7z|rar|pak)$/i.test(x));
+        if (!files.length) return toast("Drop a .zip, .7z, .rar or .pak file to install it.", "error");
+        for (const f of files) await installLocalFile(f, setChoice);
+        qc.invalidateQueries({ queryKey: ["library"] });
+      }
+    });
+    return () => {
+      un.then((f) => f());
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const settings = useQuery({ queryKey: ["settings"], queryFn: api.getSettings });
   const status = useQuery({ queryKey: ["status"], queryFn: api.gameStatus });
@@ -44,7 +70,7 @@ export default function App() {
     };
     const unsubs = [
       listen<DownloadEvent>("download", (e) => {
-        upsertDownload(e.payload);
+        onDownloadEvent(e.payload);
         if (e.payload.status === "installed") toast(`Installed ${e.payload.name}`, "ok");
         if (e.payload.status === "choose") setChoice(e.payload);
         if (e.payload.status === "error") toast(`${e.payload.name}: ${e.payload.error}`, "error");
@@ -76,6 +102,15 @@ export default function App() {
         {page === "downloads" && <DownloadsPage onChoose={setChoice} />}
         {page === "settings" && <SettingsPage settings={settings.data} />}
       </main>
+      {dragging && (
+        <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-bg/80 backdrop-blur-sm">
+          <div className="flex flex-col items-center gap-3 rounded-2xl border-2 border-dashed border-accent px-16 py-12 text-center">
+            <FileDown size={44} className="text-accent" />
+            <div className="text-lg font-semibold">Drop to install</div>
+            <div className="text-sm text-muted">.zip, .7z, .rar or .pak</div>
+          </div>
+        </div>
+      )}
       <ChoiceModal download={choice} onDone={() => setChoice(null)} />
       <Toasts />
     </div>

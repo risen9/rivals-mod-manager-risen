@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { DownloadEvent } from "../lib/api";
 import { api, formatBytes } from "../lib/api";
+import { afterInstalled } from "../lib/install";
 import { errText, useUi } from "../lib/store";
 import { Button, Modal } from "./ui";
 
@@ -21,6 +22,7 @@ export function ChoiceModal({ download, onDone }: { download: DownloadEvent | nu
     try {
       await api.finalizeInstall(download.staged!.stagingId, picked, download.meta ?? { name: download.name, author: "", version: "", summary: "", category: "" });
       upsertDownload({ ...download, status: "installed", staged: null });
+      afterInstalled(download);
       toast(`Installed ${download.name}`, "ok");
       qc.invalidateQueries({ queryKey: ["library"] });
       onDone();

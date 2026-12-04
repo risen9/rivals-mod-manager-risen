@@ -1,12 +1,17 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import clsx from "clsx";
-import { ChevronLeft, ChevronRight, Download, Eye, Heart, Search, SlidersHorizontal, Store as StoreIcon, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Search, SlidersHorizontal, Star, Store as StoreIcon, X } from "lucide-react";
 import type React from "react";
 import { useEffect, useMemo, useState } from "react";
+import { ModCard } from "../components/ModCard";
+import { QuickInstall } from "../components/QuickInstall";
 import { ModDetails } from "../components/ModDetails";
-import { Badge, Empty, PageHeader, Spinner } from "../components/ui";
+import { Empty, PageHeader, Spinner } from "../components/ui";
 import type { LibraryView, Settings } from "../lib/api";
-import { formatCount, timeAgo } from "../lib/api";
+import { formatCount } from "../lib/api";
+import { heroesOf } from "../lib/heroes";
+import { usePrefs } from "../lib/prefs";
+import { useInstalled } from "../lib/useInstalled";
 import { HEROES } from "../lib/heroes";
 import type { Filters, ModSummary } from "../lib/sources";
 import { DEFAULT_FILTERS } from "../lib/sources";
@@ -57,18 +62,22 @@ export function StorePage({ settings, library }: { settings?: Settings; library?
     placeholderData: keepPreviousData,
   });
 
-  const installed = useMemo(() => {
-    const mods = new Set<string>();
-    const files = new Set<string>();
-    for (const m of library?.library.mods ?? []) {
-      if (!m.source) continue;
-      mods.add(`${m.source.provider}:${m.source.modId}`);
-      files.add(`${m.source.provider}:${m.source.modId}:${m.source.fileId}`);
-    }
-    return { mods, files };
-  }, [library]);
+  const installed = useInstalled(library);
+  const [quick, setQuick] = useState<ModSummary | null>(null);
+  const [favOnly, setFavOnly] = useState(false);
+  const favorites = usePrefs((s) => s.favorites);
+  const favList = useMemo(() => {
+    const words = q.trim().toLowerCase();
+    return Object.values(favorites)
+      .filter((m) => m.source === source)
+      .filter((m) => !words || m.name.toLowerCase().includes(words) || m.author.toLowerCase().includes(words))
+      .filter((m) => !hero || heroesOf(m.name, m.category).includes(hero))
+      .filter((m) => settings?.showAdult || !m.adult)
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [favorites, source, q, hero, settings?.showAdult]);
+  const items = (favOnly ? favList : (res.data?.items ?? [])).filter((m) => !hideInstalled || !installed.mods.has(`${m.source}:${m.id}`));
 
-  const totalPages = res.data ? Math.max(1, Math.ceil(res.data.total / res.data.perPage)) : 1;
+  const totalPages = !favOnly && res.data ? Math.max(1, Math.ceil(res.data.total / res.data.perPage)) : 1;
 
   return (
     <div className="flex h-full flex-col">
@@ -127,6 +136,17 @@ export function StorePage({ settings, library }: { settings?: Settings; library?
             </option>
           ))}
         </select>
+        <button
+          onClick={() => setFavOnly(!favOnly)}
+          title="Show only your favorites"
+          className={clsx(
+            "flex items-center gap-2 rounded-md border px-3 py-2 text-sm",
+            favOnly ? "border-accent text-fg" : "border-line bg-panel text-muted hover:text-fg",
+          )}
+        >
+          <Star size={15} fill={favOnly ? "currentColor" : "none"} className={favOnly ? "text-accent" : ""} /> Favorites
+          {Object.keys(favorites).length > 0 && <span className="text-xs text-muted">{favList.length}</span>}
+        </button>
         <button
           onClick={() => setShowFilters(!showFilters)}
           className={clsx(
@@ -224,57 +244,35 @@ export function StorePage({ settings, library }: { settings?: Settings; library?
       )}
 
       <div className="relative flex-1 overflow-auto px-6 pb-6">
-        {res.isFetching && (
+        {!favOnly && res.isFetching && (
           <div className="absolute top-1 right-6">
             <Spinner />
           </div>
         )}
         {res.error && <div className="rounded-md border border-danger/40 bg-danger/10 p-3 text-sm text-danger">{errText(res.error)}</div>}
-        {res.data && res.data.items.length === 0 && (
+        {favOnly && !items.length && (
+          <Empty icon={<Star size={40} />} title="No favorites here yet">
+            Press the star on a mod to keep it here. Favorites only use the search box and the hero filter.
+          </Empty>
+        )}
+        {!favOnly && res.data && items.length === 0 && (
           <Empty icon={<StoreIcon size={40} />} title="No mods found">
             Try another search or category.
           </Empty>
         )}
         <div className="grid grid-cols-[repeat(auto-fill,minmax(230px,1fr))] gap-4">
-          {res.data?.items.filter((m) => !hideInstalled || !installed.mods.has(`${m.source}:${m.id}`)).map((m) => (
-            <button
+          {items.map((m) => (
+            <ModCard
               key={`${m.source}-${m.id}`}
-              onClick={() => setOpen(m)}
-              className="group overflow-hidden rounded-lg border border-line bg-panel text-left transition hover:-translate-y-0.5 hover:border-muted"
-            >
-              <div className="relative aspect-video bg-panel-2">
-                {m.thumbnail && <img src={m.thumbnail} loading="lazy" className={clsx("h-full w-full object-cover", m.adult && settings?.blurAdult !== false && "blur-md")} />}
-                <div className="absolute top-2 left-2 flex gap-1">
-                  {installed.mods.has(`${m.source}:${m.id}`) && <Badge tone="accent">Installed</Badge>}
-                  {m.adult && <Badge tone="danger">18+</Badge>}
-                </div>
-              </div>
-              <div className="p-3">
-                <div className="line-clamp-2 min-h-10 text-sm leading-5 font-medium">{m.name}</div>
-                <div className="mt-1 truncate text-xs text-muted">
-                  {m.author}
-                  {m.category && <> · {m.category}</>}
-                </div>
-                <div className="mt-2 flex items-center gap-3 text-xs text-muted">
-                  <span className="flex items-center gap-1">
-                    <Heart size={12} /> {formatCount(m.likes)}
-                  </span>
-                  {m.downloads != null ? (
-                    <span className="flex items-center gap-1">
-                      <Download size={12} /> {formatCount(m.downloads)}
-                    </span>
-                  ) : m.views != null ? (
-                    <span className="flex items-center gap-1">
-                      <Eye size={12} /> {formatCount(m.views)}
-                    </span>
-                  ) : null}
-                  <span className="ml-auto">{timeAgo(m.updatedAt)}</span>
-                </div>
-              </div>
-            </button>
+              mod={m}
+              installed={installed.mods.has(`${m.source}:${m.id}`)}
+              blurAdult={settings?.blurAdult !== false}
+              onOpen={() => setOpen(m)}
+              onDownload={() => setQuick(m)}
+            />
           ))}
         </div>
-        {res.data && totalPages > 1 && (
+        {!favOnly && res.data && totalPages > 1 && (
           <div className="mt-6 flex items-center justify-center gap-3 text-sm">
             <button disabled={page <= 1} onClick={() => setPage(page - 1)} className="rounded-md border border-line p-1.5 disabled:opacity-40">
               <ChevronLeft size={16} />
@@ -288,6 +286,7 @@ export function StorePage({ settings, library }: { settings?: Settings; library?
           </div>
         )}
       </div>
+      <QuickInstall mod={quick} installed={installed.files} onClose={() => setQuick(null)} />
       <ModDetails mod={open} onClose={() => setOpen(null)} installedFileIds={installed.files} blurAdult={settings?.blurAdult !== false} />
     </div>
   );

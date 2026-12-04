@@ -55,7 +55,7 @@ export const useUi = create<UiState>((set) => ({
     }),
   clearFinished: () =>
     set((s) => ({
-      downloads: Object.fromEntries(Object.entries(s.downloads).filter(([, d]) => !["installed", "error"].includes(d.status))),
+      downloads: Object.fromEntries(Object.entries(s.downloads).filter(([, d]) => !["installed", "error", "browser"].includes(d.status))),
     })),
   toasts: [],
   toast: (text, kind = "info") => {

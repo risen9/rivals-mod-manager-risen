@@ -7,7 +7,7 @@ import { errText, useUi } from "../lib/store";
 
 /** Checks GitHub Releases at startup (and every 6 hours) and offers a
  * one-click update. Installs are signature-checked by the updater plugin. */
-export function UpdateBanner() {
+export function UpdateBanner({ compact }: { compact?: boolean }) {
   const [update, setUpdate] = useState<Update | null>(null);
   const [progress, setProgress] = useState<number | null>(null);
   const toast = useUi((s) => s.toast);
@@ -54,6 +54,17 @@ export function UpdateBanner() {
     }
   };
 
+  if (compact)
+    return (
+      <button
+        onClick={install}
+        disabled={progress !== null}
+        title={progress === null ? `Update to v${update.version} and restart` : `Installing update… ${progress}%`}
+        className="mx-auto mb-2 rounded-md bg-accent/15 p-2 text-accent hover:bg-accent/25"
+      >
+        <ArrowUpCircle size={18} className={progress !== null ? "animate-pulse" : ""} />
+      </button>
+    );
   return (
     <div className="mx-3 mb-2 rounded-md border border-accent/40 bg-accent/10 p-2.5 text-xs">
       <div className="flex items-center gap-1.5 font-medium text-fg">

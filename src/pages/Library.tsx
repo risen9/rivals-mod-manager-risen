@@ -1,18 +1,25 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { AlertTriangle, ArrowUpCircle, ExternalLink, FileUp, FolderOpen, Library as LibraryIcon, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { AlertTriangle, ArrowUpCircle, Copy, Download, ExternalLink, FileUp, FolderOpen, Library as LibraryIcon, Link2, MoreVertical, Pencil, Plus, PowerOff, RefreshCw, Share2, Trash2 } from "lucide-react";
+import clsx from "clsx";
+import type React from "react";
 import { useMemo, useState } from "react";
 import { Badge, Button, Empty, Modal, PageHeader, Toggle } from "../components/ui";
 import type { DownloadEvent, InstalledMod, LibraryView } from "../lib/api";
 import { api, formatBytes } from "../lib/api";
+import { heroesOf } from "../lib/heroes";
+import { encodeProfile, importProfile, installFiles, installLocalFile, modPageUrl } from "../lib/install";
+import type { ModDetail, ModFile } from "../lib/sources";
 import { providers } from "../lib/sources";
 import { errText, useUi } from "../lib/store";
 
 interface Update {
-  fileName: string;
-  version: string;
+  detail: ModDetail;
+  file: ModFile;
 }
+
+type View = "all" | "enabled" | "disabled";
 
 export function LibraryPage({ view, onChoose }: { view?: LibraryView; onChoose: (d: DownloadEvent) => void }) {
   const qc = useQueryClient();
@@ -21,6 +28,11 @@ export function LibraryPage({ view, onChoose }: { view?: LibraryView; onChoose: 
   const [busy, setBusy] = useState<string | null>(null);
   const [updates, setUpdates] = useState<Record<string, Update>>({});
   const [checking, setChecking] = useState(false);
+  const [tab, setTab] = useState<View>("all");
+  const [menu, setMenu] = useState<string | null>(null);
+  const [heroClash, setHeroClash] = useState<null | { mod: InstalledMod; others: InstalledMod[]; heroes: string[] }>(null);
+  const [share, setShare] = useState<null | { code: string; skipped: number }>(null);
+  const [importing, setImporting] = useState<null | { code: string; busy: boolean }>(null);
   const [profileDialog, setProfileDialog] = useState<null | { mode: "new" | "rename"; name: string; copy: boolean }>(null);
   const refresh = () => qc.invalidateQueries({ queryKey: ["library"] });
 
@@ -38,27 +50,74 @@ export function LibraryPage({ view, onChoose }: { view?: LibraryView; onChoose: 
 
   const lib = view?.library;
   const mods = useMemo(
-    () => (lib?.mods ?? []).filter((m) => m.name.toLowerCase().includes(filter.toLowerCase())).sort((a, b) => a.name.localeCompare(b.name)),
-    [lib, filter],
+    () =>
+      (lib?.mods ?? [])
+        .filter((m) => (tab === "all" ? true : tab === "enabled" ? m.enabled : !m.enabled))
+        .filter((m) => m.name.toLowerCase().includes(filter.toLowerCase()))
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    [lib, filter, tab],
   );
   const enabledCount = lib?.mods.filter((m) => m.enabled).length ?? 0;
 
   const installFromFile = async () => {
-    const path = await openDialog({ multiple: false, filters: [{ name: "Mod archives or paks", extensions: ["zip", "7z", "rar", "pak"] }] });
-    if (!path) return;
-    try {
-      const staged = await api.stageLocal(path as string);
-      const name = (path as string).split(/[\\/]/).pop()!.replace(/\.(zip|7z|rar|pak)$/i, "");
-      const meta = { name, author: "", version: "", summary: "Installed from a file", category: "" };
-      if (staged.scan.options.length === 1) {
-        await api.finalizeInstall(staged.stagingId, [0], meta);
-        toast(`Installed ${name}`, "ok");
-        refresh();
-      } else {
-        onChoose({ id: staged.stagingId, provider: "nexus", modId: 0, fileId: 0, name, status: "choose", received: 0, total: 0, staged, meta });
+    const paths = await openDialog({ multiple: true, filters: [{ name: "Mod archives or paks", extensions: ["zip", "7z", "rar", "pak"] }] });
+    for (const p of paths ?? []) await installLocalFile(p, onChoose);
+    refresh();
+  };
+
+  // Enabling a second mod for the same hero usually means one skin hides the other.
+  const toggle = (m: InstalledMod, on: boolean) => {
+    if (on) {
+      const heroes = heroesOf(m.name, m.category);
+      if (heroes.length) {
+        const others = (lib?.mods ?? []).filter((o) => o.enabled && o.id !== m.id && heroesOf(o.name, o.category).some((h) => heroes.includes(h)));
+        if (others.length) {
+          setHeroClash({ mod: m, others, heroes: heroes.filter((h) => others.some((o) => heroesOf(o.name, o.category).includes(h))) });
+          return;
+        }
       }
+    }
+    run(m.id, () => api.setModEnabled(m.id, on));
+  };
+
+  const disableAll = () =>
+    run("all", async () => {
+      for (const m of lib?.mods.filter((x) => x.enabled) ?? []) await api.setModEnabled(m.id, false);
+    });
+
+  const update = async (m: InstalledMod) => {
+    const u = updates[m.id];
+    if (!u) return;
+    const r = await installFiles(u.detail, [u.file], { replaces: m.id });
+    if (r.queued || r.browser)
+      setUpdates((all) => {
+        const next = { ...all };
+        delete next[m.id];
+        return next;
+      });
+  };
+
+  const exportProfile = () => {
+    if (!lib || !activeProfile) return;
+    const mods = lib.mods.filter((m) => activeProfile.enabled.includes(m.id));
+    setShare(encodeProfile(activeProfile.name, mods));
+  };
+
+  const doImport = async () => {
+    if (!importing || !lib) return;
+    setImporting({ ...importing, busy: true });
+    try {
+      const r = await importProfile(importing.code, lib.mods);
+      const parts = [`Created profile “${r.name}”`, r.enabled && `${r.enabled} enabled`, r.downloading && `${r.downloading} downloading`].filter(Boolean);
+      toast(parts.join(" · "), "ok");
+      if (r.problems.length) toast(`Some mods couldn't be added: ${r.problems.join("; ")}`, "error");
+      setImporting(null);
+      if (r.downloading) setPage("downloads");
     } catch (e) {
       toast(errText(e), "error");
+      setImporting({ ...importing, busy: false });
+    } finally {
+      refresh();
     }
   };
 
@@ -75,7 +134,7 @@ export function LibraryPage({ view, onChoose }: { view?: LibraryView; onChoose: 
         const newer =
           candidates.find((f) => f.name === current?.name && f.uploadedAt > (current?.uploadedAt ?? 0)) ??
           (current?.archived ? candidates.find((f) => f.primary) : undefined);
-        if (newer) found[m.id] = { fileName: newer.name, version: newer.version };
+        if (newer) found[m.id] = { detail: d, file: newer };
       } catch {
         /* skip mods whose page is gone */
       }
@@ -88,7 +147,7 @@ export function LibraryPage({ view, onChoose }: { view?: LibraryView; onChoose: 
 
   const openSource = (m: InstalledMod) => {
     if (!m.source) return;
-    openUrl(m.source.provider === "nexus" ? `https://www.nexusmods.com/marvelrivals/mods/${m.source.modId}?tab=files` : `https://gamebanana.com/mods/${m.source.modId}`);
+    openUrl(modPageUrl(m.source.provider, m.source.modId));
   };
 
   const saveProfile = async () => {
@@ -165,6 +224,34 @@ export function LibraryPage({ view, onChoose }: { view?: LibraryView; onChoose: 
               <Trash2 size={14} /> Delete
             </Button>
           )}
+          <div className="mx-1 h-5 w-px bg-line" />
+          <Button variant="ghost" onClick={exportProfile} title="Get a code friends can import">
+            <Share2 size={14} /> Share
+          </Button>
+          <Button variant="ghost" onClick={() => setImporting({ code: "", busy: false })} title="Create a profile from a share code">
+            <Download size={14} /> Import
+          </Button>
+        </div>
+      )}
+      {lib && lib.mods.length > 0 && (
+        <div className="flex items-center gap-2 px-6 pt-4">
+          <div className="flex rounded-lg border border-line bg-panel p-0.5">
+            {(["all", "enabled", "disabled"] as View[]).map((v) => {
+              const n = v === "all" ? lib.mods.length : lib.mods.filter((m) => (v === "enabled" ? m.enabled : !m.enabled)).length;
+              return (
+                <button
+                  key={v}
+                  onClick={() => setTab(v)}
+                  className={clsx("rounded-md px-3 py-1 text-sm capitalize", tab === v ? "bg-panel-2 font-medium text-fg" : "text-muted hover:text-fg")}
+                >
+                  {v} <span className="text-xs text-muted">{n}</span>
+                </button>
+              );
+            })}
+          </div>
+          <Button variant="ghost" disabled={!enabledCount || busy === "all"} onClick={() => confirm("Disable every mod in this profile?") && disableAll()}>
+            <PowerOff size={14} /> Disable all
+          </Button>
           <input
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
@@ -178,13 +265,26 @@ export function LibraryPage({ view, onChoose }: { view?: LibraryView; onChoose: 
         {view && view.unmanaged.length > 0 && (
           <div className="rounded-lg border border-accent/40 bg-accent/5 p-3 text-sm">
             <div className="flex items-center gap-2 font-medium">
-              <AlertTriangle size={15} className="text-accent" /> Files in ~mods this app doesn't manage yet
+              <AlertTriangle size={15} className="text-accent" /> Files in ~mods this app doesn't manage yet. Import them to toggle them here, or delete them.
             </div>
             <div className="mt-2 flex flex-wrap gap-2">
               {[...new Set(view.unmanaged.map((f) => f.replace(/\.[^.]+$/, "")))].map((stem) => (
-                <Button key={stem} className="!py-1 text-xs" onClick={() => run(`import-${stem}`, () => api.importUnmanaged(stem))}>
-                  Import {stem}
-                </Button>
+                <div key={stem} className="flex items-center overflow-hidden rounded-md border border-line bg-panel-2 text-xs">
+                  <span className="px-2.5 py-1">{stem}</span>
+                  <button className="border-l border-line px-2 py-1 text-accent hover:bg-line" onClick={() => run(`import-${stem}`, () => api.importUnmanaged(stem))}>
+                    Import
+                  </button>
+                  <button
+                    title="Delete these files"
+                    className="border-l border-line px-2 py-1 text-muted hover:bg-danger/10 hover:text-danger"
+                    onClick={() =>
+                      confirm(`Delete ${stem} from ~mods? Its files are deleted from disk and can't be recovered.`) &&
+                      run(`del-${stem}`, () => api.deleteUnmanaged(stem))
+                    }
+                  >
+                    <Trash2 size={12} />
+                  </button>
+                </div>
               ))}
             </div>
           </div>
@@ -213,39 +313,155 @@ export function LibraryPage({ view, onChoose }: { view?: LibraryView; onChoose: 
         <div className="overflow-hidden rounded-lg border border-line">
           {mods.map((m) => (
             <div key={m.id} className="flex items-center gap-4 border-b border-line bg-panel px-4 py-3 last:border-0">
-              <Toggle checked={m.enabled} disabled={busy === m.id} onChange={(v) => run(m.id, () => api.setModEnabled(m.id, v))} label={`Enable ${m.name}`} />
+              <Toggle checked={m.enabled} disabled={busy === m.id || busy === "all"} onChange={(v) => toggle(m, v)} label={`Enable ${m.name}`} />
               <div className="h-11 w-18 shrink-0 overflow-hidden rounded bg-panel-2">{m.thumbnailUrl && <img src={m.thumbnailUrl} className="h-full w-full object-cover" />}</div>
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
                   <span className="truncate text-sm font-medium">{m.name}</span>
                   {m.source && <Badge>{m.source.provider === "nexus" ? "Nexus" : "GameBanana"}</Badge>}
-                  {updates[m.id] && (
-                    <Badge tone="warn">
-                      <ArrowUpCircle size={11} /> Update{updates[m.id].version ? ` v${updates[m.id].version}` : ""}
-                    </Badge>
-                  )}
+
                 </div>
                 <div className="truncate text-xs text-muted">
-                  {[m.author && `by ${m.author}`, m.version && `v${m.version}`, formatBytes(m.size), `${m.files.length} files`].filter(Boolean).join(" · ")}
+                  {[m.author && `by ${m.author}`, m.version && `v${m.version}`, formatBytes(m.size), `${m.files.length} file${m.files.length === 1 ? "" : "s"}`].filter(Boolean).join(" · ")}
                 </div>
               </div>
-              {m.source && (
-                <Button variant="ghost" onClick={() => openSource(m)} title="Open mod page">
-                  <ExternalLink size={15} />
+              {updates[m.id] && (
+                <Button variant="primary" className="!py-1 text-xs" onClick={() => update(m)} title={updates[m.id].file.name}>
+                  <ArrowUpCircle size={13} /> Update{updates[m.id].file.version ? ` to v${updates[m.id].file.version}` : ""}
                 </Button>
               )}
-              <Button
-                variant="ghost"
-                title="Uninstall"
-                disabled={busy === m.id}
-                onClick={() => confirm(`Uninstall ${m.name}? Its files are deleted.`) && run(m.id, () => api.uninstallMod(m.id))}
-              >
-                <Trash2 size={15} />
-              </Button>
+              <div className="relative">
+                <Button variant="ghost" onClick={() => setMenu(menu === m.id ? null : m.id)} aria-label="More">
+                  <MoreVertical size={15} />
+                </Button>
+                {menu === m.id && (
+                  <>
+                    <div className="fixed inset-0 z-10" onClick={() => setMenu(null)} />
+                    <div className="absolute top-full right-0 z-20 mt-1 w-52 overflow-hidden rounded-md border border-line bg-panel-2 py-1 text-sm shadow-xl" onClick={() => setMenu(null)}>
+                      <MenuItem icon={<FolderOpen size={14} />} onClick={() => api.openModFolder(m.id).catch((e) => toast(errText(e), "error"))}>
+                        Open files folder
+                      </MenuItem>
+                      {m.source && (
+                        <>
+                          <MenuItem icon={<ExternalLink size={14} />} onClick={() => openSource(m)}>
+                            Open mod page
+                          </MenuItem>
+                          <MenuItem
+                            icon={<Link2 size={14} />}
+                            onClick={() =>
+                              navigator.clipboard
+                                .writeText(modPageUrl(m.source!.provider, m.source!.modId))
+                                .then(() => toast("Link copied", "ok"), () => toast("Couldn't copy the link", "error"))
+                            }
+                          >
+                            Copy link
+                          </MenuItem>
+                        </>
+                      )}
+                      <MenuItem
+                        danger
+                        icon={<Trash2 size={14} />}
+                        onClick={() => confirm(`Uninstall ${m.name}? Its files are deleted.`) && run(m.id, () => api.uninstallMod(m.id))}
+                      >
+                        Uninstall
+                      </MenuItem>
+                    </div>
+                  </>
+                )}
+              </div>
             </div>
           ))}
         </div>
       </div>
+
+      <Modal open={!!heroClash} onClose={() => setHeroClash(null)}>
+        {heroClash && (
+          <div className="space-y-4 p-5">
+            <h2 className="text-lg font-semibold">Another {heroClash.heroes.join(" / ")} mod is on</h2>
+            <p className="text-sm text-muted">
+              <span className="text-fg">{heroClash.mod.name}</span> and{" "}
+              <span className="text-fg">{heroClash.others.map((o) => o.name).join(", ")}</span> look like they change the same hero. Usually only one of them shows in game.
+            </p>
+            <div className="flex justify-end gap-2">
+              <Button variant="ghost" onClick={() => setHeroClash(null)}>
+                Cancel
+              </Button>
+              <Button
+                onClick={() => {
+                  const { mod } = heroClash;
+                  setHeroClash(null);
+                  run(mod.id, () => api.setModEnabled(mod.id, true));
+                }}
+              >
+                Keep both
+              </Button>
+              <Button
+                variant="primary"
+                onClick={() => {
+                  const { mod, others } = heroClash;
+                  setHeroClash(null);
+                  run(mod.id, async () => {
+                    for (const o of others) await api.setModEnabled(o.id, false);
+                    await api.setModEnabled(mod.id, true);
+                  });
+                }}
+              >
+                Swap
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      <Modal open={!!share} onClose={() => setShare(null)}>
+        {share && (
+          <div className="space-y-4 p-5">
+            <h2 className="text-lg font-semibold">Share “{activeProfile?.name}”</h2>
+            <p className="text-sm text-muted">Send this code to a friend. In My Mods they press Import, paste it, and get the same mods.</p>
+            <textarea readOnly value={share.code} onFocus={(e) => e.target.select()} className="h-28 w-full resize-none rounded-md border border-line bg-panel-2 p-2 font-mono text-xs break-all outline-none" />
+            {share.skipped > 0 && (
+              <p className="text-xs text-muted">
+                {share.skipped} mod{share.skipped > 1 ? "s were" : " was"} installed from a file or imported from ~mods, so {share.skipped > 1 ? "they aren't" : "it isn't"} in the code.
+              </p>
+            )}
+            <div className="flex justify-end gap-2">
+              <Button variant="ghost" onClick={() => setShare(null)}>
+                Close
+              </Button>
+              <Button
+                variant="primary"
+                onClick={() => navigator.clipboard.writeText(share.code).then(() => toast("Profile code copied", "ok"), () => toast("Couldn't copy. Select the text and copy it.", "error"))}
+              >
+                <Copy size={14} /> Copy code
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      <Modal open={!!importing} onClose={() => !importing?.busy && setImporting(null)}>
+        {importing && (
+          <div className="space-y-4 p-5">
+            <h2 className="text-lg font-semibold">Import a profile</h2>
+            <p className="text-sm text-muted">Paste a profile code. The app creates a new profile, turns on the mods you already have, and downloads the rest.</p>
+            <textarea
+              autoFocus
+              value={importing.code}
+              onChange={(e) => setImporting({ ...importing, code: e.target.value })}
+              placeholder="rmm1:…"
+              className="h-28 w-full resize-none rounded-md border border-line bg-panel-2 p-2 font-mono text-xs break-all outline-none focus:border-accent"
+            />
+            <div className="flex justify-end gap-2">
+              <Button variant="ghost" disabled={importing.busy} onClick={() => setImporting(null)}>
+                Cancel
+              </Button>
+              <Button variant="primary" disabled={!importing.code.trim() || importing.busy} onClick={doImport}>
+                {importing.busy ? "Importing…" : "Import"}
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
 
       <Modal open={!!profileDialog} onClose={() => setProfileDialog(null)}>
         {profileDialog && (
@@ -277,5 +493,14 @@ export function LibraryPage({ view, onChoose }: { view?: LibraryView; onChoose: 
         )}
       </Modal>
     </div>
+  );
+}
+
+function MenuItem({ icon, children, onClick, danger }: { icon: React.ReactNode; children: React.ReactNode; onClick: () => void; danger?: boolean }) {
+  return (
+    <button onClick={onClick} className={clsx("flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-line", danger ? "text-danger" : "text-fg")}>
+      {icon}
+      {children}
+    </button>
   );
 }
