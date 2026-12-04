@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { getVersion } from "@tauri-apps/api/app";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { CheckCircle2, Link2, Search } from "lucide-react";
@@ -25,6 +26,7 @@ export function SettingsPage({ settings }: { settings?: Settings }) {
   const [checking, setChecking] = useState(false);
   useEffect(() => setKey(settings?.nexusApiKey ?? ""), [settings?.nexusApiKey]);
   const nxm = useQuery({ queryKey: ["nxm"], queryFn: api.isNxmHandler });
+  const version = useQuery({ queryKey: ["version"], queryFn: getVersion });
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ["settings"] });
     qc.invalidateQueries({ queryKey: ["status"] });
@@ -167,6 +169,16 @@ export function SettingsPage({ settings }: { settings?: Settings }) {
             </div>
             <Toggle checked={settings?.blurAdult !== false} disabled={!settings?.showAdult} onChange={(v) => save({ blurAdult: v })} />
           </label>
+        </Section>
+
+        <Section title="About">
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <div className="text-sm">Rivals Mod Manager {version.data && `v${version.data}`}</div>
+              <div className="text-xs text-muted">The app checks for updates when it starts and shows a button in the sidebar when one is ready.</div>
+            </div>
+            <Button onClick={() => window.dispatchEvent(new Event("check-for-updates"))}>Check for updates</Button>
+          </div>
         </Section>
 
         <div className="text-xs text-muted">Rivals Mod Manager is a fan-made tool, not affiliated with NetEase, Marvel, Nexus Mods or GameBanana.</div>

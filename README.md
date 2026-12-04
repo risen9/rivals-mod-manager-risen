@@ -52,7 +52,13 @@ cd src-tauri && cargo test
 pnpm tauri build        # NSIS installer in src-tauri/target/release/bundle/nsis
 ```
 
-Each push to `main` builds a Windows installer in GitHub Actions. Download it from the run's **Artifacts**. Pushing a `v*` tag publishes a GitHub Release.
+Each push to `main` builds a Windows installer in GitHub Actions. Download it from the run's **Artifacts**.
+
+### Releases and auto-update
+
+To ship an update, bump `version` in `package.json` and push to `main`. CI then builds a signed installer and publishes the `vX.Y.Z` GitHub Release with a `latest.json`. Installed apps check that file at startup and update in one click.
+
+Signing uses the `TAURI_SIGNING_PRIVATE_KEY` repository secret. Its public half is `plugins.updater.pubkey` in `src-tauri/tauri.conf.json`. If you lose the private key, installed copies can't verify new updates and have to be reinstalled by hand once you set up a new key.
 
 ## Data
 

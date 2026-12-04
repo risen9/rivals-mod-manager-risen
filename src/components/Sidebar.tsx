@@ -3,6 +3,7 @@ import { Download, Gamepad2, LayoutDashboard, Library, Play, Settings, ShieldOff
 import type { ReactNode } from "react";
 import type { Page } from "../lib/store";
 import { useUi } from "../lib/store";
+import { UpdateBanner } from "./UpdateBanner";
 
 function Item({ page, icon, label, badge }: { page: Page; icon: ReactNode; label: string; badge?: number }) {
   const { page: current, setPage } = useUi();
@@ -50,6 +51,7 @@ export function Sidebar({ onLaunch, vanillaMode }: { onLaunch: (vanilla: boolean
           <Item page="settings" icon={<Settings size={17} />} label="Settings" />
         </div>
       </nav>
+      <UpdateBanner />
       <div className="space-y-2 border-t border-line p-3">
         <button
           onClick={() => onLaunch(false)}
