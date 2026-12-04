@@ -9,7 +9,17 @@ import type { ModFile, ModSummary } from "../lib/sources";
 import { errText, useUi } from "../lib/store";
 import { Badge, Button, Modal, Spinner } from "./ui";
 
-export function ModDetails({ mod, onClose, installedFileIds }: { mod: ModSummary | null; onClose: () => void; installedFileIds: Set<string> }) {
+export function ModDetails({
+  mod,
+  onClose,
+  installedFileIds,
+  blurAdult,
+}: {
+  mod: ModSummary | null;
+  onClose: () => void;
+  installedFileIds: Set<string>;
+  blurAdult: boolean;
+}) {
   const provider = mod ? providers[mod.source] : null;
   const q = useQuery({
     queryKey: ["details", mod?.source, mod?.id],
@@ -54,7 +64,7 @@ export function ModDetails({ mod, onClose, installedFileIds }: { mod: ModSummary
     <Modal open onClose={onClose} wide>
       <div className="flex max-h-[85vh] flex-col">
         <div className="relative h-56 shrink-0 bg-panel-2">
-          {images[imgIdx] && <img src={images[imgIdx]} className="h-full w-full object-cover" />}
+          {images[imgIdx] && <img src={images[imgIdx]} className={`h-full w-full object-cover ${mod.adult && blurAdult ? "blur-xl" : ""}`} />}
           <div className="absolute inset-0 bg-gradient-to-t from-panel via-panel/40 to-transparent" />
           <div className="absolute right-5 bottom-3 left-5">
             <div className="flex items-center gap-2">

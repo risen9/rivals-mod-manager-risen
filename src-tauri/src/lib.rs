@@ -30,6 +30,9 @@ pub struct Settings {
     pub nexus_api_key: String,
     pub nexus_user: Option<NexusUser>,
     pub show_adult: bool,
+    /// Blur adult thumbnails in the store (only matters when show_adult is on).
+    #[serde(default = "yes")]
+    pub blur_adult: bool,
     /// Enable mods right after install (DMM behaves this way).
     #[serde(default = "yes")]
     pub auto_enable: bool,
@@ -452,7 +455,7 @@ pub fn run() {
             let settings: Settings = std::fs::read_to_string(data_dir.join("settings.json"))
                 .ok()
                 .and_then(|s| serde_json::from_str(&s).ok())
-                .unwrap_or(Settings { auto_enable: true, ..Default::default() });
+                .unwrap_or(Settings { auto_enable: true, blur_adult: true, ..Default::default() });
             let store = Store::load(data_dir.join("library.json"));
             app.manage(AppState { data_dir, settings: Mutex::new(settings), store: Mutex::new(store), pending_nxm: Mutex::new(vec![]) });
 

@@ -44,6 +44,7 @@ export interface Category {
 export interface SearchParams {
   query: string;
   category: string; // "" = all
+  hero: string; // "" = all
   sort: string;
   page: number; // 1-based
   showAdult: boolean;

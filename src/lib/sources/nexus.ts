@@ -1,5 +1,6 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { api } from "../api";
+import { heroMatches, heroSearchTerm } from "../heroes";
 import { bbcodeToHtml } from "../markup";
 import type { Category, ModDetail, ModFile, ModProvider, ModSummary, SearchParams } from "./types";
 
@@ -42,6 +43,44 @@ function toSummary(n: NexusNode): ModSummary {
 
 const eq = (value: unknown) => [{ value, op: "EQUALS" }];
 
+const FACET_Q = `query($filter: ModsFilter, $facets: ModsFacet) { mods(filter: $filter, facets: $facets, count: 0) { facetsData } }`;
+type Facets = { mods: { facetsData: { categoryName?: Record<string, number> } } };
+let catCache: Promise<Category[]> | null = null;
+
+/** Every category that has mods. The API returns at most 20 facet values per
+ * query, so keep asking with the ones we've seen excluded until nothing new
+ * appears. A parent category (e.g. Characters) also matches its children's
+ * mods, so parents are found by sampling and never excluded. */
+function nexusCategories(): Promise<Category[]> {
+  catCache ??= (async () => {
+    const seen = new Map<string, number>();
+    const parents = new Set<string>();
+    for (let round = 0; round < 15; round++) {
+      const parts: Record<string, unknown>[] = [{ gameDomainName: eq(DOMAIN) }];
+      for (const n of seen.keys()) if (!parents.has(n)) parts.push({ categoryName: [{ value: n, op: "NOT_EQUALS" }] });
+      const d = await api.nexusGraphql<Facets>(FACET_Q, { filter: { op: "AND", filter: parts }, facets: { categoryName: [] } });
+      const fresh = Object.entries(d.mods.facetsData.categoryName ?? {}).filter(([n]) => !seen.has(n));
+      if (!fresh.length) break;
+      fresh.forEach(([n, c]) => seen.set(n, c));
+      // One aliased query: a category is a parent if its mods include other category names.
+      const names = fresh.map(([n]) => n);
+      const probe = `query(${names.map((_, i) => `$f${i}: ModsFilter`).join(", ")}) { ${names
+        .map((_, i) => `c${i}: mods(filter: $f${i}, count: 20) { nodes { modCategory { name } } }`)
+        .join(" ")} }`;
+      const vars = Object.fromEntries(names.map((n, i) => [`f${i}`, { op: "AND", filter: [{ gameDomainName: eq(DOMAIN) }, { categoryName: eq(n) }] }]));
+      const pr = await api.nexusGraphql<Record<string, { nodes: { modCategory?: { name: string } }[] }>>(probe, vars);
+      names.forEach((n, i) => {
+        if (pr[`c${i}`]?.nodes.some((x) => x.modCategory?.name !== n)) parents.add(n);
+      });
+    }
+    return [...seen.entries()].map(([name, count]) => ({ id: name, name, count })).sort((a, b) => a.name.localeCompare(b.name));
+  })().catch((e) => {
+    catCache = null;
+    throw e;
+  });
+  return catCache;
+}
+
 export const nexus: ModProvider = {
   id: "nexus",
   name: "Nexus Mods",
@@ -54,21 +93,23 @@ export const nexus: ModProvider = {
     { id: "relevance", label: "Best match" },
   ],
 
-  async categories(): Promise<Category[]> {
-    const d = await api.nexusGraphql<{ mods: { facetsData: { categoryName: Record<string, number> } } }>(
-      `query($filter: ModsFilter, $facets: ModsFacet) { mods(filter: $filter, facets: $facets, count: 0) { facetsData } }`,
-      { filter: { gameDomainName: eq(DOMAIN) }, facets: { categoryName: [] } },
-    );
-    return Object.entries(d.mods.facetsData.categoryName ?? {})
-      .map(([name, count]) => ({ id: name, name, count }))
-      .sort((a, b) => a.name.localeCompare(b.name));
-  },
+  categories: () => nexusCategories(),
 
   async search(p: SearchParams) {
-    const filter: Record<string, unknown> = { gameDomainName: eq(DOMAIN) };
-    if (!p.showAdult) filter.adultContent = eq(false);
-    if (p.category) filter.categoryName = eq(p.category);
-    if (p.query.trim()) filter.name = [{ value: p.query.trim(), op: "WILDCARD" }];
+    // Each condition is its own sub-filter so they AND together (values
+    // listed inside one field are OR'd by the API).
+    const parts: Record<string, unknown>[] = [{ gameDomainName: eq(DOMAIN) }];
+    if (!p.showAdult) parts.push({ adultContent: eq(false) });
+    if (p.category) parts.push({ categoryName: eq(p.category) });
+    if (p.query.trim()) parts.push({ name: [{ value: p.query.trim(), op: "WILDCARD" }] });
+    if (p.hero) {
+      // Nexus has subcategories for only some heroes, and many hero mods sit
+      // under plain "Characters", so match the subcategory OR the mod name.
+      const cat = (await nexusCategories()).find((c) => heroMatches(p.hero, c.name));
+      const byName = { name: [{ value: heroSearchTerm(p.hero), op: "WILDCARD" }] };
+      parts.push(cat ? { op: "OR", filter: [{ categoryName: eq(cat.id) }, byName] } : byName);
+    }
+    const filter = { op: "AND", filter: parts };
     const sortKey = p.sort === "relevance" && !p.query.trim() ? "endorsements" : p.sort;
     const d = await api.nexusGraphql<{ mods: { totalCount: number; nodes: NexusNode[] } }>(
       `query($filter: ModsFilter, $sort: [ModsSort!], $offset: Int, $count: Int) {

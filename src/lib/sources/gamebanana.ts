@@ -1,5 +1,6 @@
 import DOMPurify from "dompurify";
 import { api } from "../api";
+import { heroMatches, heroSearchTerm } from "../heroes";
 import type { Category, ModDetail, ModFile, ModProvider, ModSummary, SearchParams } from "./types";
 import { metaFor } from "./types";
 
@@ -57,6 +58,35 @@ function toSummary(r: GbRecord): ModSummary {
   };
 }
 
+let catCache: Promise<Category[]> | null = null;
+
+/** Root categories plus their subcategories (one per hero), including empty ones. */
+function gbCategories(): Promise<Category[]> {
+  catCache ??= (async (): Promise<Category[]> => {
+    const roots = await api.gamebananaGet<{ _idRow: number; _sName: string; _nItemCount: number; _nCategoryCount: number }[]>(
+      "Mod/Categories",
+      { _idGameRow: GAME_ID, _sSort: "a_to_z", _bShowEmpty: true },
+    );
+    const out: Category[] = [];
+    for (const r of roots) {
+      out.push({ id: String(r._idRow), name: r._sName, count: r._nItemCount });
+      if (r._nCategoryCount > 0) {
+        const subs = await api.gamebananaGet<{ _idRow: number; _sName: string; _nItemCount: number }[]>("Mod/Categories", {
+          _idCategoryRow: r._idRow,
+          _sSort: "a_to_z",
+          _bShowEmpty: true,
+        });
+        for (const s of subs) out.push({ id: String(s._idRow), name: `${r._sName} › ${s._sName}`, count: s._nItemCount });
+      }
+    }
+    return out;
+  })().catch((e) => {
+    catCache = null;
+    throw e;
+  });
+  return catCache;
+}
+
 export const gamebanana: ModProvider = {
   id: "gamebanana",
   name: "GameBanana",
@@ -69,43 +99,34 @@ export const gamebanana: ModProvider = {
     { id: "Generic_MostViewed", label: "Most viewed" },
   ],
 
-  async categories(): Promise<Category[]> {
-    const roots = await api.gamebananaGet<{ _idRow: number; _sName: string; _nItemCount: number; _nCategoryCount: number }[]>(
-      "Mod/Categories",
-      { _idGameRow: GAME_ID, _sSort: "a_to_z", _bShowEmpty: false },
-    );
-    const out: Category[] = [];
-    for (const r of roots) {
-      out.push({ id: String(r._idRow), name: r._sName, count: r._nItemCount });
-      if (r._nCategoryCount > 0) {
-        const subs = await api.gamebananaGet<{ _idRow: number; _sName: string; _nItemCount: number }[]>("Mod/Categories", {
-          _idCategoryRow: r._idRow,
-          _sSort: "a_to_z",
-          _bShowEmpty: false,
-        });
-        for (const s of subs) out.push({ id: String(s._idRow), name: `${r._sName} › ${s._sName}`, count: s._nItemCount });
-      }
-    }
-    return out;
-  },
+  categories: () => gbCategories(),
 
   async search(p: SearchParams) {
     let records: GbRecord[];
     let total: number;
-    if (p.query.trim()) {
+    // Hero filter: use the hero's subcategory, or a name search if it has none.
+    let category = p.category;
+    let query = p.query.trim();
+    if (p.hero) {
+      const cat = (await gbCategories()).find((c) => heroMatches(p.hero, c.name.split(" › ").pop() ?? ""));
+      // The search endpoint ignores categories, so a text search adds the hero's name instead.
+      if (cat && !query) category = cat.id;
+      else query = [query, heroSearchTerm(p.hero)].filter(Boolean).join(" ");
+    }
+    if (query) {
       // The search endpoint ignores sort/category, so filter what comes back.
       const d = await api.gamebananaGet<{ _aRecords: GbRecord[]; _aMetadata: { _nRecordCount: number } }>("Util/Search/Results", {
         _sModelName: "Mod",
         _sOrder: "best_match",
         _idGameRow: GAME_ID,
-        _sSearchString: p.query.trim(),
+        _sSearchString: query,
         _nPage: p.page,
       });
       records = d._aRecords ?? [];
       total = d._aMetadata?._nRecordCount ?? records.length;
     } else {
       const q: Record<string, string | number> = { _nPage: p.page, _nPerpage: PER_PAGE, _sSort: p.sort };
-      if (p.category) q["_aFilters[Generic_Category]"] = p.category;
+      if (category) q["_aFilters[Generic_Category]"] = category;
       else q["_aFilters[Generic_Game]"] = GAME_ID;
       const d = await api.gamebananaGet<{ _aRecords: GbRecord[]; _aMetadata: { _nRecordCount: number } }>("Mod/Index", q);
       records = d._aRecords ?? [];
@@ -113,7 +134,7 @@ export const gamebanana: ModProvider = {
     }
     let items = records.map(toSummary);
     if (!p.showAdult) items = items.filter((m) => !m.adult);
-    return { items, total, perPage: p.query.trim() ? 15 : PER_PAGE };
+    return { items, total, perPage: query ? 15 : PER_PAGE };
   },
 
   async details(id: number): Promise<ModDetail> {

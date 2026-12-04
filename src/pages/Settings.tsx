@@ -156,9 +156,16 @@ export function SettingsPage({ settings }: { settings?: Settings }) {
           <label className="flex items-center justify-between gap-4">
             <div>
               <div className="text-sm">Show adult content</div>
-              <div className="text-xs text-muted">Off by default. When on, thumbnails are still blurred in the grid.</div>
+              <div className="text-xs text-muted">Off by default.</div>
             </div>
             <Toggle checked={!!settings?.showAdult} onChange={(v) => save({ showAdult: v })} />
+          </label>
+          <label className="flex items-center justify-between gap-4">
+            <div>
+              <div className={settings?.showAdult ? "text-sm" : "text-sm text-muted"}>Blur adult thumbnails</div>
+              <div className="text-xs text-muted">Turn off to show adult mod images unblurred. Only applies when adult content is shown.</div>
+            </div>
+            <Toggle checked={settings?.blurAdult !== false} disabled={!settings?.showAdult} onChange={(v) => save({ blurAdult: v })} />
           </label>
         </Section>
 

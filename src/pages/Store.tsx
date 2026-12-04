@@ -6,6 +6,7 @@ import { ModDetails } from "../components/ModDetails";
 import { Badge, Empty, PageHeader, Spinner } from "../components/ui";
 import type { LibraryView, Settings } from "../lib/api";
 import { formatCount, timeAgo } from "../lib/api";
+import { HEROES } from "../lib/heroes";
 import type { ModSummary } from "../lib/sources";
 import { providerList, providers } from "../lib/sources";
 import { errText, useUi } from "../lib/store";
@@ -24,6 +25,7 @@ export function StorePage({ settings, library }: { settings?: Settings; library?
   const provider = providers[source];
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("");
+  const [hero, setHero] = useState("");
   const [sort, setSort] = useState(provider.sorts[0].id);
   const [page, setPage] = useState(1);
   const [open, setOpen] = useState<ModSummary | null>(null);
@@ -34,12 +36,12 @@ export function StorePage({ settings, library }: { settings?: Settings; library?
     setSort(providers[source].sorts[0].id);
     setPage(1);
   }, [source]);
-  useEffect(() => setPage(1), [q, category, sort]);
+  useEffect(() => setPage(1), [q, category, hero, sort]);
 
   const cats = useQuery({ queryKey: ["categories", source], queryFn: () => provider.categories(), staleTime: 60 * 60_000 });
   const res = useQuery({
-    queryKey: ["search", source, q, category, sort, page, settings?.showAdult],
-    queryFn: () => provider.search({ query: q, category, sort, page, showAdult: !!settings?.showAdult }),
+    queryKey: ["search", source, q, category, hero, sort, page, settings?.showAdult],
+    queryFn: () => provider.search({ query: q, category, hero, sort, page, showAdult: !!settings?.showAdult }),
     placeholderData: keepPreviousData,
   });
 
@@ -85,6 +87,14 @@ export function StorePage({ settings, library }: { settings?: Settings; library?
             className="w-full rounded-md border border-line bg-panel py-2 pr-3 pl-9 text-sm outline-none focus:border-accent"
           />
         </div>
+        <select value={hero} onChange={(e) => setHero(e.target.value)} className="rounded-md border border-line bg-panel px-3 py-2 text-sm outline-none">
+          <option value="">All heroes</option>
+          {HEROES.map((h) => (
+            <option key={h} value={h}>
+              {h}
+            </option>
+          ))}
+        </select>
         <select value={category} onChange={(e) => setCategory(e.target.value)} className="rounded-md border border-line bg-panel px-3 py-2 text-sm outline-none">
           <option value="">All categories</option>
           {cats.data?.map((c) => (
@@ -128,7 +138,7 @@ export function StorePage({ settings, library }: { settings?: Settings; library?
               className="group overflow-hidden rounded-lg border border-line bg-panel text-left transition hover:-translate-y-0.5 hover:border-muted"
             >
               <div className="relative aspect-video bg-panel-2">
-                {m.thumbnail && <img src={m.thumbnail} loading="lazy" className={clsx("h-full w-full object-cover", m.adult && "blur-md")} />}
+                {m.thumbnail && <img src={m.thumbnail} loading="lazy" className={clsx("h-full w-full object-cover", m.adult && settings?.blurAdult !== false && "blur-md")} />}
                 <div className="absolute top-2 left-2 flex gap-1">
                   {installed.mods.has(`${m.source}:${m.id}`) && <Badge tone="accent">Installed</Badge>}
                   {m.adult && <Badge tone="danger">18+</Badge>}
@@ -173,7 +183,7 @@ export function StorePage({ settings, library }: { settings?: Settings; library?
           </div>
         )}
       </div>
-      <ModDetails mod={open} onClose={() => setOpen(null)} installedFileIds={installed.files} />
+      <ModDetails mod={open} onClose={() => setOpen(null)} installedFileIds={installed.files} blurAdult={settings?.blurAdult !== false} />
     </div>
   );
 }

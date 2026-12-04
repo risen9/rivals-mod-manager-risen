@@ -12,6 +12,7 @@ export interface Settings {
   nexusApiKey: string;
   nexusUser?: NexusUser | null;
   showAdult: boolean;
+  blurAdult: boolean;
   autoEnable: boolean;
 }
 
