@@ -10,6 +10,7 @@ const PER_PAGE = 24;
 
 interface NexusNode {
   modId: number;
+  createdAt?: string;
   name: string;
   summary: string;
   author: string;
@@ -22,7 +23,7 @@ interface NexusNode {
   modCategory?: { name: string };
 }
 
-const NODE_FIELDS = "modId name summary author thumbnailUrl pictureUrl downloads endorsements updatedAt adultContent modCategory { name }";
+const NODE_FIELDS = "modId name summary author thumbnailUrl pictureUrl downloads endorsements updatedAt createdAt adultContent modCategory { name }";
 
 function toSummary(n: NexusNode): ModSummary {
   return {
@@ -36,6 +37,7 @@ function toSummary(n: NexusNode): ModSummary {
     likes: n.endorsements,
     downloads: n.downloads,
     updatedAt: Date.parse(n.updatedAt),
+    createdAt: n.createdAt ? Date.parse(n.createdAt) : undefined,
     adult: n.adultContent,
     url: `https://www.nexusmods.com/${DOMAIN}/mods/${n.modId}`,
   };
@@ -93,7 +95,16 @@ export const nexus: ModProvider = {
     { id: "relevance", label: "Best match" },
   ],
 
+  supports: { downloads: true, tags: true, size: true },
   categories: () => nexusCategories(),
+
+  async tags() {
+    const d = await api.nexusGraphql<{ mods: { facetsData: { tag?: Record<string, number> } } }>(FACET_Q, {
+      filter: { gameDomainName: eq(DOMAIN) },
+      facets: { tag: [] },
+    });
+    return Object.keys(d.mods.facetsData.tag ?? {}).sort((a, b) => a.localeCompare(b));
+  },
 
   async search(p: SearchParams) {
     // Each condition is its own sub-filter so they AND together (values
@@ -101,7 +112,8 @@ export const nexus: ModProvider = {
     const parts: Record<string, unknown>[] = [{ gameDomainName: eq(DOMAIN) }];
     if (!p.showAdult) parts.push({ adultContent: eq(false) });
     if (p.category) parts.push({ categoryName: eq(p.category) });
-    if (p.query.trim()) parts.push({ name: [{ value: p.query.trim(), op: "WILDCARD" }] });
+    // Nexus rejects wildcard searches shorter than 2 characters.
+    if (p.query.trim().length >= 2) parts.push({ name: [{ value: p.query.trim(), op: "WILDCARD" }] });
     if (p.hero) {
       // Nexus has subcategories for only some heroes, and many hero mods sit
       // under plain "Characters", so match the subcategory OR the mod name.
@@ -109,6 +121,20 @@ export const nexus: ModProvider = {
       const byName = { name: [{ value: heroSearchTerm(p.hero), op: "WILDCARD" }] };
       parts.push(cat ? { op: "OR", filter: [{ categoryName: eq(cat.id) }, byName] } : byName);
     }
+    const f = p.filters;
+    if (f.withinDays > 0) {
+      // Dates filter as unix seconds.
+      const since = String(Math.floor(Date.now() / 1000) - f.withinDays * 86400);
+      parts.push({ [f.dateField === "created" ? "createdAt" : "updatedAt"]: [{ value: since, op: "GTE" }] });
+    }
+    if (f.minLikes > 0) parts.push({ endorsements: [{ value: f.minLikes, op: "GTE" }] });
+    if (f.minDownloads > 0) parts.push({ downloads: [{ value: f.minDownloads, op: "GTE" }] });
+    if (f.maxSizeMb > 0) parts.push({ fileSize: [{ value: f.maxSizeMb * 1024, op: "LTE" }] }); // KB
+    if (f.author.trim().length >= 2) {
+      const a = f.author.trim();
+      parts.push({ op: "OR", filter: [{ author: [{ value: a, op: "WILDCARD" }] }, { uploader: [{ value: a, op: "WILDCARD" }] }] });
+    }
+    if (f.tag) parts.push({ tag: eq(f.tag) });
     const filter = { op: "AND", filter: parts };
     const sortKey = p.sort === "relevance" && !p.query.trim() ? "endorsements" : p.sort;
     const d = await api.nexusGraphql<{ mods: { totalCount: number; nodes: NexusNode[] } }>(

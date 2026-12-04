@@ -52,10 +52,42 @@ function toSummary(r: GbRecord): ModSummary {
     views: r._nViewCount ?? 0,
     downloads: r._nDownloadCount,
     updatedAt: (r._tsDateUpdated || r._tsDateModified || r._tsDateAdded) * 1000,
+    createdAt: r._tsDateAdded * 1000,
     // GameBanana hides rated content by default; treat that as adult.
     adult: Boolean(r._bIsNsfw || r._sInitialVisibility === "hide"),
     url: r._sProfileUrl || `https://gamebanana.com/mods/${r._idRow}`,
   };
+}
+
+interface CatalogueRow {
+  summary: ModSummary;
+  root: string;
+  sub: string;
+}
+
+let catalogue: { at: number; rows: Promise<CatalogueRow[]> } | null = null;
+
+/** Every Rivals mod on GameBanana, refreshed every 10 minutes. */
+function gbCatalogue(): Promise<CatalogueRow[]> {
+  if (!catalogue || Date.now() - catalogue.at > 10 * 60_000) {
+    const rows = (async () => {
+      const out: CatalogueRow[] = [];
+      for (let page = 1; page <= 40; page++) {
+        const d = await api.gamebananaGet<{ _aRecords: GbRecord[]; _aMetadata: { _bIsComplete: boolean } }>("Mod/Index", {
+          _nPage: page,
+          _nPerpage: 50,
+          _sSort: "Generic_Newest",
+          "_aFilters[Generic_Game]": GAME_ID,
+        });
+        for (const r of d._aRecords ?? []) out.push({ summary: toSummary(r), root: r._aRootCategory?._sName ?? "", sub: r._aSubCategory?._sName ?? "" });
+        if (d._aMetadata?._bIsComplete || (d._aRecords ?? []).length < 50) break;
+      }
+      return out;
+    })();
+    rows.catch(() => (catalogue = null));
+    catalogue = { at: Date.now(), rows };
+  }
+  return catalogue.rows;
 }
 
 let catCache: Promise<Category[]> | null = null;
@@ -92,49 +124,52 @@ export const gamebanana: ModProvider = {
   name: "GameBanana",
   blurb: "No account or API key needed, and every install is one click.",
   sorts: [
-    { id: "Generic_MostLiked", label: "Most liked" },
-    { id: "Generic_MostDownloaded", label: "Most downloaded" },
-    { id: "Generic_LatestUpdated", label: "Recently updated" },
-    { id: "Generic_Newest", label: "Newest" },
-    { id: "Generic_MostViewed", label: "Most viewed" },
+    { id: "likes", label: "Most liked" },
+    { id: "views", label: "Most viewed" },
+    { id: "updated", label: "Recently updated" },
+    { id: "newest", label: "Newest" },
+    { id: "name", label: "Name (A–Z)" },
   ],
+  supports: { downloads: false, tags: false, size: false },
 
   categories: () => gbCategories(),
 
   async search(p: SearchParams) {
-    let records: GbRecord[];
-    let total: number;
-    // Hero filter: use the hero's subcategory, or a name search if it has none.
-    let category = p.category;
-    let query = p.query.trim();
-    if (p.hero) {
-      const cat = (await gbCategories()).find((c) => heroMatches(p.hero, c.name.split(" › ").pop() ?? ""));
-      // The search endpoint ignores categories, so a text search adds the hero's name instead.
-      if (cat && !query) category = cat.id;
-      else query = [query, heroSearchTerm(p.hero)].filter(Boolean).join(" ");
-    }
-    if (query) {
-      // The search endpoint ignores sort/category, so filter what comes back.
-      const d = await api.gamebananaGet<{ _aRecords: GbRecord[]; _aMetadata: { _nRecordCount: number } }>("Util/Search/Results", {
-        _sModelName: "Mod",
-        _sOrder: "best_match",
-        _idGameRow: GAME_ID,
-        _sSearchString: query,
-        _nPage: p.page,
-      });
-      records = d._aRecords ?? [];
-      total = d._aMetadata?._nRecordCount ?? records.length;
-    } else {
-      const q: Record<string, string | number> = { _nPage: p.page, _nPerpage: PER_PAGE, _sSort: p.sort };
-      if (category) q["_aFilters[Generic_Category]"] = category;
-      else q["_aFilters[Generic_Game]"] = GAME_ID;
-      const d = await api.gamebananaGet<{ _aRecords: GbRecord[]; _aMetadata: { _nRecordCount: number } }>("Mod/Index", q);
-      records = d._aRecords ?? [];
-      total = d._aMetadata?._nRecordCount ?? records.length;
-    }
-    let items = records.map(toSummary);
-    if (!p.showAdult) items = items.filter((m) => !m.adult);
-    return { items, total, perPage: query ? 15 : PER_PAGE };
+    // GameBanana's Rivals catalogue is small (a few hundred mods) and its API
+    // can't filter by date, author or likes, so load it all once and filter here.
+    const all = await gbCatalogue();
+    const cats = await gbCategories();
+    const catName = (id: string) => cats.find((c) => c.id === id)?.name.split(" › ").pop() ?? "";
+    const q = p.query.trim().toLowerCase();
+    const f = p.filters;
+    const since = f.withinDays > 0 ? Date.now() - f.withinDays * 86400_000 : 0;
+    const heroCat = p.hero ? cats.find((c) => heroMatches(p.hero, c.name.split(" › ").pop() ?? "")) : undefined;
+    const heroTerm = p.hero ? heroSearchTerm(p.hero).toLowerCase() : "";
+
+    let rows = all.filter((r) => {
+      const m = r.summary;
+      if (!p.showAdult && m.adult) return false;
+      if (q && !m.name.toLowerCase().includes(q) && !m.author.toLowerCase().includes(q)) return false;
+      if (p.category) {
+        const want = catName(p.category);
+        if (r.root !== want && r.sub !== want) return false;
+      }
+      if (p.hero && !(heroCat && r.sub === heroCat.name.split(" › ").pop()) && !m.name.toLowerCase().includes(heroTerm)) return false;
+      if (since && (f.dateField === "created" ? (m.createdAt ?? 0) : m.updatedAt) < since) return false;
+      if (f.minLikes > 0 && m.likes < f.minLikes) return false;
+      if (f.author.trim() && !m.author.toLowerCase().includes(f.author.trim().toLowerCase())) return false;
+      return true;
+    });
+    const key: Record<string, (a: ModSummary, b: ModSummary) => number> = {
+      likes: (a, b) => b.likes - a.likes,
+      views: (a, b) => (b.views ?? 0) - (a.views ?? 0),
+      updated: (a, b) => b.updatedAt - a.updatedAt,
+      newest: (a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0),
+      name: (a, b) => a.name.localeCompare(b.name),
+    };
+    rows = [...rows].sort((a, b) => (key[p.sort] ?? key.likes)(a.summary, b.summary));
+    const start = (p.page - 1) * PER_PAGE;
+    return { items: rows.slice(start, start + PER_PAGE).map((r) => r.summary), total: rows.length, perPage: PER_PAGE };
   },
 
   async details(id: number): Promise<ModDetail> {

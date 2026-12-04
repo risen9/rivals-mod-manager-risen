@@ -1,13 +1,15 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import clsx from "clsx";
-import { ChevronLeft, ChevronRight, Download, Eye, Heart, Search, Store as StoreIcon } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, Eye, Heart, Search, SlidersHorizontal, Store as StoreIcon, X } from "lucide-react";
+import type React from "react";
 import { useEffect, useMemo, useState } from "react";
 import { ModDetails } from "../components/ModDetails";
 import { Badge, Empty, PageHeader, Spinner } from "../components/ui";
 import type { LibraryView, Settings } from "../lib/api";
 import { formatCount, timeAgo } from "../lib/api";
 import { HEROES } from "../lib/heroes";
-import type { ModSummary } from "../lib/sources";
+import type { Filters, ModSummary } from "../lib/sources";
+import { DEFAULT_FILTERS } from "../lib/sources";
 import { providerList, providers } from "../lib/sources";
 import { errText, useUi } from "../lib/store";
 
@@ -26,6 +28,14 @@ export function StorePage({ settings, library }: { settings?: Settings; library?
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("");
   const [hero, setHero] = useState("");
+  const [filters, setFilters] = useState<Filters>(DEFAULT_FILTERS);
+  const [showFilters, setShowFilters] = useState(false);
+  const [hideInstalled, setHideInstalled] = useState(false);
+  const debFilters = useDebounced(filters);
+  const setF = (patch: Partial<Filters>) => setFilters((f) => ({ ...f, ...patch }));
+  const activeFilters =
+    (filters.withinDays ? 1 : 0) + (filters.minLikes ? 1 : 0) + (filters.minDownloads ? 1 : 0) + (filters.maxSizeMb ? 1 : 0) +
+    (filters.author.trim() ? 1 : 0) + (filters.tag ? 1 : 0) + (hideInstalled ? 1 : 0);
   const [sort, setSort] = useState(provider.sorts[0].id);
   const [page, setPage] = useState(1);
   const [open, setOpen] = useState<ModSummary | null>(null);
@@ -33,15 +43,17 @@ export function StorePage({ settings, library }: { settings?: Settings; library?
 
   useEffect(() => {
     setCategory("");
+    setFilters((f) => ({ ...f, tag: "", minDownloads: 0, maxSizeMb: 0 }));
     setSort(providers[source].sorts[0].id);
     setPage(1);
   }, [source]);
-  useEffect(() => setPage(1), [q, category, hero, sort]);
+  useEffect(() => setPage(1), [q, category, hero, sort, debFilters]);
+  const tags = useQuery({ queryKey: ["tags", source], queryFn: () => provider.tags?.() ?? Promise.resolve([]), enabled: provider.supports.tags, staleTime: 60 * 60_000 });
 
   const cats = useQuery({ queryKey: ["categories", source], queryFn: () => provider.categories(), staleTime: 60 * 60_000 });
   const res = useQuery({
-    queryKey: ["search", source, q, category, hero, sort, page, settings?.showAdult],
-    queryFn: () => provider.search({ query: q, category, hero, sort, page, showAdult: !!settings?.showAdult }),
+    queryKey: ["search", source, q, category, hero, sort, page, settings?.showAdult, debFilters],
+    queryFn: () => provider.search({ query: q, category, hero, sort, page, showAdult: !!settings?.showAdult, filters: debFilters }),
     placeholderData: keepPreviousData,
   });
 
@@ -107,7 +119,6 @@ export function StorePage({ settings, library }: { settings?: Settings; library?
         <select
           value={sort}
           onChange={(e) => setSort(e.target.value)}
-          disabled={source === "gamebanana" && !!q}
           className="rounded-md border border-line bg-panel px-3 py-2 text-sm outline-none disabled:opacity-50"
         >
           {provider.sorts.map((s) => (
@@ -116,7 +127,101 @@ export function StorePage({ settings, library }: { settings?: Settings; library?
             </option>
           ))}
         </select>
+        <button
+          onClick={() => setShowFilters(!showFilters)}
+          className={clsx(
+            "flex items-center gap-2 rounded-md border px-3 py-2 text-sm",
+            showFilters || activeFilters ? "border-accent text-fg" : "border-line bg-panel text-muted hover:text-fg",
+          )}
+        >
+          <SlidersHorizontal size={15} /> Filters
+          {activeFilters > 0 && <span className="rounded-full bg-accent px-1.5 text-[11px] font-semibold text-accent-fg">{activeFilters}</span>}
+        </button>
       </div>
+      {showFilters && (
+        <div className="mx-6 mb-3 grid grid-cols-[repeat(auto-fill,minmax(190px,1fr))] gap-3 rounded-lg border border-line bg-panel p-3 text-sm">
+          <FilterField label="Date">
+            <div className="flex gap-1">
+              <select className={sel} value={filters.dateField} onChange={(e) => setF({ dateField: e.target.value as Filters["dateField"] })}>
+                <option value="updated">Updated</option>
+                <option value="created">Uploaded</option>
+              </select>
+              <select className={sel} value={filters.withinDays} onChange={(e) => setF({ withinDays: +e.target.value })}>
+                <option value={0}>Any time</option>
+                <option value={1}>Last 24 hours</option>
+                <option value={7}>Last 7 days</option>
+                <option value={30}>Last 30 days</option>
+                <option value={90}>Last 3 months</option>
+                <option value={180}>Last 6 months</option>
+                <option value={365}>Last year</option>
+              </select>
+            </div>
+          </FilterField>
+          <FilterField label={source === "nexus" ? "Min. endorsements" : "Min. likes"}>
+            <select className={sel} value={filters.minLikes} onChange={(e) => setF({ minLikes: +e.target.value })}>
+              {[0, 5, 10, 25, 50, 100, 250, 500, 1000].map((n) => (
+                <option key={n} value={n}>
+                  {n ? `${n}+` : "Any"}
+                </option>
+              ))}
+            </select>
+          </FilterField>
+          {provider.supports.downloads && (
+            <FilterField label="Min. downloads">
+              <select className={sel} value={filters.minDownloads} onChange={(e) => setF({ minDownloads: +e.target.value })}>
+                {[0, 100, 500, 1000, 5000, 10000, 50000].map((n) => (
+                  <option key={n} value={n}>
+                    {n ? `${formatCount(n)}+` : "Any"}
+                  </option>
+                ))}
+              </select>
+            </FilterField>
+          )}
+          {provider.supports.size && (
+            <FilterField label="Max. size">
+              <select className={sel} value={filters.maxSizeMb} onChange={(e) => setF({ maxSizeMb: +e.target.value })}>
+                {[0, 10, 50, 100, 250, 500, 1000].map((n) => (
+                  <option key={n} value={n}>
+                    {n ? (n >= 1000 ? "1 GB" : `${n} MB`) : "Any size"}
+                  </option>
+                ))}
+              </select>
+            </FilterField>
+          )}
+          {provider.supports.tags && (
+            <FilterField label="Tag">
+              <select className={sel} value={filters.tag} onChange={(e) => setF({ tag: e.target.value })}>
+                <option value="">Any tag</option>
+                {tags.data?.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
+              </select>
+            </FilterField>
+          )}
+          <FilterField label="Author">
+            <input className={sel} value={filters.author} onChange={(e) => setF({ author: e.target.value })} placeholder="Any author" />
+          </FilterField>
+          <FilterField label="Installed">
+            <label className="flex h-[34px] items-center gap-2 text-muted">
+              <input type="checkbox" checked={hideInstalled} onChange={(e) => setHideInstalled(e.target.checked)} /> Hide mods I have
+            </label>
+          </FilterField>
+          <div className="flex items-end">
+            <button
+              disabled={!activeFilters}
+              onClick={() => {
+                setFilters(DEFAULT_FILTERS);
+                setHideInstalled(false);
+              }}
+              className="flex h-[34px] items-center gap-1 rounded-md px-2 text-muted hover:text-fg disabled:opacity-40"
+            >
+              <X size={14} /> Reset filters
+            </button>
+          </div>
+        </div>
+      )}
 
       <div className="relative flex-1 overflow-auto px-6 pb-6">
         {res.isFetching && (
@@ -131,7 +236,7 @@ export function StorePage({ settings, library }: { settings?: Settings; library?
           </Empty>
         )}
         <div className="grid grid-cols-[repeat(auto-fill,minmax(230px,1fr))] gap-4">
-          {res.data?.items.map((m) => (
+          {res.data?.items.filter((m) => !hideInstalled || !installed.mods.has(`${m.source}:${m.id}`)).map((m) => (
             <button
               key={`${m.source}-${m.id}`}
               onClick={() => setOpen(m)}
@@ -184,6 +289,17 @@ export function StorePage({ settings, library }: { settings?: Settings; library?
         )}
       </div>
       <ModDetails mod={open} onClose={() => setOpen(null)} installedFileIds={installed.files} blurAdult={settings?.blurAdult !== false} />
+    </div>
+  );
+}
+
+const sel = "w-full rounded-md border border-line bg-panel-2 px-2 py-1.5 text-sm outline-none focus:border-accent";
+
+function FilterField({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div>
+      <div className="mb-1 text-xs text-muted">{label}</div>
+      {children}
     </div>
   );
 }

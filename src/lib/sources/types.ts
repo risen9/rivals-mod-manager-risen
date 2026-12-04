@@ -12,6 +12,7 @@ export interface ModSummary {
   downloads?: number;
   views?: number;
   updatedAt: number; // ms epoch
+  createdAt?: number; // ms epoch
   adult: boolean;
   url: string;
 }
@@ -41,6 +42,21 @@ export interface Category {
   count?: number;
 }
 
+export interface Filters {
+  /** Which date `withinDays` applies to. */
+  dateField: "updated" | "created";
+  /** 0 = any time. */
+  withinDays: number;
+  minLikes: number;
+  minDownloads: number;
+  author: string;
+  tag: string;
+  /** 0 = no limit. */
+  maxSizeMb: number;
+}
+
+export const DEFAULT_FILTERS: Filters = { dateField: "updated", withinDays: 0, minLikes: 0, minDownloads: 0, author: "", tag: "", maxSizeMb: 0 };
+
 export interface SearchParams {
   query: string;
   category: string; // "" = all
@@ -48,6 +64,7 @@ export interface SearchParams {
   sort: string;
   page: number; // 1-based
   showAdult: boolean;
+  filters: Filters;
 }
 
 export interface SearchResult {
@@ -62,6 +79,10 @@ export interface ModProvider {
   /** One line shown under the source picker. */
   blurb: string;
   sorts: { id: string; label: string }[];
+  /** Which optional filters this source can apply. */
+  supports: { downloads: boolean; tags: boolean; size: boolean };
+  /** Tag names for the tag filter (only when supports.tags). */
+  tags?(): Promise<string[]>;
   categories(): Promise<Category[]>;
   search(p: SearchParams): Promise<SearchResult>;
   details(id: number): Promise<ModDetail>;
